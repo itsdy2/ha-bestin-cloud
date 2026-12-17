@@ -32,7 +32,7 @@ from homeassistant.const import (
     WIND_SPEED,
 )
 
-from .cloud import CloudAPI, CloudError, elevator_support, onepass_support
+from .cloud import CloudAPI, CloudError, V2_USER_AGENT, elevator_support, onepass_support
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .const import (
@@ -52,7 +52,13 @@ from .const import (
 )
 
 
-class CenterAPIv2:
+from .cloud_runtime import CloudRuntime
+from .household import HouseholdStatus
+from .const import CONF_V2_ACCOUNT_ID, V2_ACCOUNT_REFRESH_MINUTES, ENERGY_FRIENDLY_LABELS
+from homeassistant.exceptions import HomeAssistantError
+
+
+class CenterAPIv2(CloudRuntime, HouseholdStatus):
     """Initialize CenterAPIv2 for Smart Home 2.0 API."""
 
     def __init__(
@@ -80,27 +86,22 @@ class CenterAPIv2:
 
     async def _v2_device_status(self, args=None):
         """Update device status for v2 API."""
-        if isinstance(args, datetime):
-            self.last_update_time = datetime.now()
-        
-        if self.features_list:
-            await self.process_features(self.features_list)
-        else:
-            await self.fetch_feature_list()
-        
-        if self.register_elevator:
+        await self._refresh_v2_status(scheduled=isinstance(args, datetime))
+
+        if self.register_elevator and not self._stopping:
             for i in range(1, self.elevator_number + 1):
                 self._elevator_registration(str(i))
-    
-    async def _v2_refresh_session(self, args=None):
+
+    async def _v2_refresh_session(self):
         """Refresh session for v2 API."""
         try:
-            session = await CloudAPI(self.session, self.entry.data[CONF_UUID]).login()
+            if CONF_UUID in self.entry.data:
+                session = await CloudAPI(self.session, self.entry.data[CONF_UUID]).login()
+            else:
+                from .v2_account import login_account
+                session = await login_account(self.session, self.entry.data)
         except CloudError as exc:
             if str(exc) == "auth_failed":
-                if isinstance(args, datetime):
-                    self.entry.async_start_reauth(self.hass)
-                    return
                 raise ConfigEntryAuthFailed("IPARK device authorization expired") from exc
             raise ConfigEntryNotReady("IPARK cloud unavailable") from exc
         self.hass.config_entries.async_update_entry(
@@ -113,6 +114,11 @@ class CenterAPIv2:
         try:
             info = await CloudAPI(self.session).site_info(self.entry.data[CONF_SESSION])
             self.user_elevator_supported = elevator_support(info)
+            if isinstance(info, dict):
+                try:
+                    self.site_energy = min(5, max(0, int(info.get("site_energy") or 0)))
+                except (ValueError, TypeError):
+                    self.site_energy = 0
         except CloudError:
             self.user_elevator_supported = None
             LOGGER.warning("IPARK elevator capability unavailable; call buttons disabled by default")
@@ -154,7 +160,7 @@ class CenterAPIv2:
                 result_status = self.result_after_request(resp)
 
                 if response.status == 200 and result_status == "ok":
-                    LOGGER.info(f"Just a central server elevator request successful")
+                    LOGGER.info("Central server accepted the elevator request")
                     self.hass.create_task(self.fetch_elevator_status())
                 else:
                     LOGGER.error(f"Only central server elevator request failed: {resp}")
@@ -169,7 +175,7 @@ class CenterAPIv2:
                 if response.status != 200:
                     LOGGER.error(f"Failed to fetch elevator status: {response.status}")
                     return
-                
+
                 async for line in response.content:
                     if line.startswith(b"data:"):
                         message = line.decode('utf-8').strip("data:").strip()
@@ -255,10 +261,13 @@ class CenterAPIv2:
             "kind": "center",
             "version": getattr(self, "version", None),
             "features": [
-                {"name": f.get("name"), "quantity": f.get("quantity")}
+                {"name": f.get("name"), "quantity": f.get("quantity"),
+                 **({"division": f["division"]} if f.get("division") else {})}
                 for f in self.features_list
                 if isinstance(f, dict)
             ],
+            "energy_kinds": getattr(self, "site_energy", 0),
+            "car_poll": getattr(self, "car_poll", "off"),
             "elevator_number": self.elevator_number,
             "elevator_registered": bool(self.register_elevator),
             "elevator_slots": dict(self.elevator_slots),
@@ -271,130 +280,189 @@ class CenterAPIv2:
         self, device_type: str, room_id: int, unit: str, value: dict | str
     ):
         """Send feature command request."""
-        url = f"{self.entry.data[CONF_SESSION][CONF_URL]}/v2/api/features/{device_type}/{room_id}/apply"
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0",
-            "access-token": self.entry.data[CONF_SESSION]["access-token"],
-        }
+        session = self.entry.data[CONF_SESSION]
+        refresh_unit = None
         data = {"unit": unit, "state": value}
-        
         if device_type == "ventil":
-            data.update({"unit": unit[:-1], "mode": "", "unit_mode": ""})
-        if device_type == "smartlight":
+            data = {"unit": self.ventil_units.get(room_id, "ventil"), "state": value, "mode": ""}
+        elif device_type == "smartlight":
             data.update({"unit": unit[-1], **value})
+        elif device_type == "thermostat" and self.thermostat_division:
+            refresh_unit = f"room{room_id}"
+            room_id = 1
+            parts = str(value).split("/")
+            if parts[0] not in ("on", "off"):
+                parts.insert(0, "on")
+            state = parts[0]
+            if len(parts) > 1:
+                step = self.thermostat_step or 1.0
+                target = float(parts[1])
+                if not 5 <= target <= 40:
+                    raise HomeAssistantError("Invalid BESTIN temperature")
+                state += f"/{int(target / step + 0.5) * step:g}"
+            data = {"unit": refresh_unit, "state": state}
 
+        url = f"{session[CONF_URL]}/v2/api/features/{device_type}/{room_id}/apply"
+        headers = {"Content-Type": "application/json", "User-Agent": V2_USER_AGENT,
+                   "access-token": session["access-token"]}
         try:
-            async with self.session.put(url=url, headers=headers, json=data) as response:
+            async with self.session.put(
+                url=url, headers=headers, json=data, allow_redirects=False, timeout=15
+            ) as response:
                 response.raise_for_status()
                 resp = await response.json()
-                result_status = self.result_after_request(resp)
+                accepted = response.status == 200 and self.result_after_request(resp) == "ok"
+        except Exception as exc:
+            raise HomeAssistantError(
+                f"BESTIN {device_type} command could not be confirmed ({type(exc).__name__})"
+            ) from None
+        if not accepted:
+            raise HomeAssistantError(f"BESTIN rejected the {device_type} command")
 
-                if response.status == 200 and result_status == "ok":
-                    LOGGER.info(f"{device_type} in room {room_id} set to {unit}={value}.")
-                    await self.fetch_feature_status(device_type, room_id)
-                else:
-                    LOGGER.warning(f"Failed to set {device_type} in room {room_id}. Response: {resp}")
-        except Exception as ex:
-            LOGGER.error(f"Error setting {device_type} in room {room_id}: {ex}")
+        expected = value.get(ATTR_STATE) if isinstance(value, dict) else value
+        if device_type in {"light", "livinglight", "smartlight"} and expected in ("on", "off"):
+            await self._confirm_light_status(device_type, room_id, unit[-1], expected)
+        elif device_type == "mode":
+            await asyncio.sleep(2.5)
+            states = await self.fetch_feature_status(device_type, room_id)
+            if not states or states.get(unit) != "unoccupied":
+                raise HomeAssistantError("BESTIN away mode could not be confirmed")
+        elif refresh_unit:
+            await self.fetch_feature_status(device_type, room_id, refresh_unit)
+        else:
+            await self.fetch_feature_status(device_type, room_id)
 
-    async def fetch_feature_status(self, feature_name: str, room_id: int):
-        """Fetch status of a specific feature."""
-        url = f"{self.entry.data[CONF_SESSION][CONF_URL]}/v2/api/features/{feature_name}/{room_id}/apply"
+    async def set_away_mode(self, room_id):
+        states = await self.fetch_feature_status("mode", room_id)
+        if not states or len(states) != 1:
+            raise HomeAssistantError("Unable to verify BESTIN away mode")
+        unit, state = next(iter(states.items()))
+        if state == "unoccupied":
+            return
+        if state != "normal":
+            raise HomeAssistantError("Unexpected BESTIN away mode")
+        await self.request_feature_command("mode", room_id, unit, "unoccupied")
+
+    async def fetch_feature_status(self, feature_name: str, room_id: int, unit=None):
+        async def read(session):
+            if unit is None:
+                return await self._read_feature_status(feature_name, room_id, session)
+            return await self._read_feature_status(feature_name, room_id, session, unit)
+        try:
+            return await self._authenticated_read(read)
+        except Exception as exc:
+            LOGGER.warning("Unable to read %s status: %s", feature_name, type(exc).__name__)
+            return None
+
+    async def _read_feature_status(self, feature_name: str, room_id: int, session: dict, requested_unit=None):
+        url = f"{session[CONF_URL]}/v2/api/features/{feature_name}/{room_id}/apply"
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0",
-            "access-token": self.entry.data[CONF_SESSION]["access-token"],
+            "User-Agent": V2_USER_AGENT,
+            "access-token": session["access-token"],
         }
-        
-        try:
-            async with self.session.get(url=url, headers=headers) as response:
-                response.raise_for_status()
-                resp = await response.json()
-                result_status = self.result_after_request(resp)
+        options = {"params": {"unit": requested_unit}} if requested_unit else {}
+        async with self.session.get(url=url, headers=headers, allow_redirects=False, timeout=15, **options) as response:
+            response.raise_for_status()
+            resp = await response.json()
+            result_status = self.result_after_request(resp)
 
-                if response.status == 200 and result_status == "ok":
-                    LOGGER.debug(f"Fetched feature status: {resp}")
-                    if feature_name == "smartlight":
-                        units = [
-                            unit for map in resp["map"]
-                            if map["units"] is not None
-                            for unit in map["units"]
-                        ]
-                    else:
-                        units = resp["units"]
-                    
-                    for unit in units:
-                        if feature_name == "smartlight":
-                            unit_last = unit["unit"]
-                            unit_state = {
-                                ATTR_STATE: unit["state"] == "on",
-                                ColorMode.BRIGHTNESS: int(unit["dimming"]) if unit["dimming"] != "null" else None,
-                                ColorMode.COLOR_TEMP: int(unit["color"]) if unit["color"] != "null" else None,
-                            }
-                        else:
-                            unit_last = unit["unit"][-1]
-                            unit_state = unit["state"]
-
-                        if feature_name in ["light", "smartlight", "livinglight", "gas", "doorlock"]:
-                            self._parse_common_status(feature_name, room_id, unit_last, unit_state)
-                        if hasattr(self, name := f"_parse_{feature_name}_status"):
-                            getattr(self, name)(room_id, unit_last, unit_state)
+            if response.status == 200 and result_status == "ok":
+                LOGGER.debug("Fetched %s status for room %s", feature_name, room_id)
+                if feature_name == "smartlight":
+                    units = [
+                        unit for map in resp["map"]
+                        if map["units"] is not None
+                        for unit in map["units"]
+                    ]
                 else:
-                    LOGGER.error(f"Failed to get {feature_name} status: {resp}")
-        except Exception as ex:
-            LOGGER.error(f"Error getting {feature_name} status: {ex}")
-    
-    async def process_features(self, features: list[dict]):
-        """Process a list of features."""
-        for feature in features:
-            if feature["name"] in ["sensor", "mode"]:
-                continue
-            if feature["quantity"] == 0:
-                LOGGER.debug(f"Skipping feature '{feature['name']}' with quantity 0")
-                continue
-            
-            if any(name in feature["name"] for name in ("livinglight", "thermostat")):
-                quantity = 2
+                    units = resp["units"]
+
+                states = {}
+                for unit in units:
+                    if feature_name == "smartlight":
+                        unit_last = unit["unit"]
+                        unit_state = {
+                            ATTR_STATE: unit["state"] == "on",
+                            ColorMode.BRIGHTNESS: int(unit["dimming"]) if unit["dimming"] != "null" else None,
+                            ColorMode.COLOR_TEMP: int(unit["color"]) if unit["color"] != "null" else None,
+                        }
+                    else:
+                        name = str(unit["unit"]) if unit.get("unit") is not None else "null"
+                        unit_last = name[-1]
+                        unit_state = unit["state"]
+                        if feature_name == "ventil":
+                            self.ventil_units[room_id] = name
+                            unit_state = {"on": SPEED_STR_LOW, "unknown": "off"}.get(unit_state, unit_state)
+                        elif feature_name == "thermostat" and self.thermostat_division:
+                            unit_last = (requested_unit or name).removeprefix("room")
+                        elif feature_name == "mode":
+                            self.set_device("mode", room_id, None, unit_state)
+                            states[name] = unit_state
+                            continue
+
+                    if feature_name in ["light", "smartlight", "livinglight", "gas", "doorlock"]:
+                        self._parse_common_status(feature_name, room_id, unit_last, unit_state)
+                    if hasattr(self, name := f"_parse_{feature_name}_status"):
+                        getattr(self, name)(room_id, unit_last, unit_state)
+                    states[str(unit_last)] = unit_state
+                return states
             else:
-                quantity = feature["quantity"] + 1
-            await asyncio.gather(
-                *[
-                    self.fetch_feature_status(feature["name"], i)
-                    for i in range(1, quantity)
-                ]
-            )
+                LOGGER.warning("BESTIN refused the %s status read", feature_name)
+
+    async def process_features(self, features: list[dict]):
+        for feature in features:
+            if not isinstance(feature, dict) or not isinstance(feature.get("name"), str):
+                continue
+            name = feature["name"]
+            if name not in {"light", "livinglight", "smartlight", "gas", "doorlock",
+                            "electric", "thermostat", "temper", "ventil", "mode"}:
+                continue
+            try:
+                quantity = int(feature.get("quantity") or 0)
+                division = int(feature.get("division") or 0) if name == "thermostat" else 0
+            except (TypeError, ValueError):
+                LOGGER.warning("Invalid BESTIN feature count for %s", name)
+                continue
+            if quantity < 1:
+                continue
+            if name == "thermostat":
+                self.thermostat_division = max(0, division)
+                try:
+                    step = float(feature.get("option") or 0)
+                except (ValueError, TypeError):
+                    step = 0
+                self.thermostat_step = step if 0 < step <= 1 else (1.0 if self.thermostat_division else None)
+            if name == "thermostat" and self.thermostat_division:
+                results = []
+                for room in range(1, self.thermostat_division + 1):
+                    results.append(await self.fetch_feature_status(name, 1, f"room{room}"))
+            else:
+                if name in ("livinglight", "thermostat"):
+                    quantity = 1
+                results = await asyncio.gather(*(
+                    self.fetch_feature_status(name, room) for room in range(1, quantity + 1)
+                ))
+            if self._dashboard_reads is not None and results and all(results):
+                self._dashboard_reads.add(name)
 
     async def fetch_feature_list(self):
-        """Fetch the list of available features."""
-        url = f"{self.entry.data[CONF_SESSION][CONF_URL]}/v2/api/features/apply"
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0",
-            "access-token": self.entry.data[CONF_SESSION]["access-token"],
-        }
-        
         try:
-            async with self.session.get(url=url, headers=headers) as response:
-                response.raise_for_status()
-                resp = await response.json()
-                result_status = self.result_after_request(resp)
-
-                if response.status == 200 and result_status == "ok":
-                    LOGGER.debug(f"Fetched feature list: {resp}")
-                    self.features_list.extend(resp["features"])
-                    await self.process_features(resp["features"])
-                else:
-                    LOGGER.error(f"Failed to fetch feature list: {resp}")
-        except Exception as ex:
-            LOGGER.error(f"Error fetching feature list: {ex}")
+            resp = await self.get_cloud_json("/v2/api/features/apply")
+            if not isinstance(resp, dict) or resp.get("result") != "ok" or not isinstance(resp.get("features"), list):
+                LOGGER.warning("Unable to retrieve the BESTIN feature list")
+                return
+            self.features_list = resp["features"]
+            await self.process_features(self.features_list)
+        except Exception as exc:
+            LOGGER.warning("Unable to load BESTIN features: %s", type(exc).__name__)
 
 
 class BestinCenterAPI(CenterAPIv2):
     """BestinCenterAPI for Smart Home 1.0/2.0 API."""
 
     def __init__(
-        self, 
+        self,
         hass: HomeAssistant,
         entry: ConfigEntry,
         entity_groups: dict[str, set[str]],
@@ -413,11 +481,16 @@ class BestinCenterAPI(CenterAPIv2):
 
         connector = aiohttp.TCPConnector()
         self.session = aiohttp.ClientSession(connector=connector)
-        
-        self.tasks: list[asyncio.Task] = []
+
+        self.tasks: list[Callable[[], None]] = []
         self.devices: dict[str, DeviceProfile] = {}
         self.last_update_time: datetime = datetime.now()
-        self.last_sess_refresh: datetime = datetime.now()
+        self._init_runtime()
+        self._init_household()
+        self.last_sess_refresh = datetime.now()
+        self.ventil_units = {}
+        self.thermostat_division = 0
+        self.thermostat_step = None
 
     def get_short_hash(self, id: str) -> str:
         """Generate a short hash from the given ID."""
@@ -427,33 +500,54 @@ class BestinCenterAPI(CenterAPIv2):
     async def start(self):
         """Start the API operations."""
         version_suffix = self.version[11:12]  # Smart Home 1.0
-    
+
         refresh_session_interval = timedelta(
-            minutes=15 if version_suffix == "1" else 60
+            minutes=15 if version_suffix == "1" else (
+                V2_ACCOUNT_REFRESH_MINUTES if CONF_V2_ACCOUNT_ID in self.entry.data else 60
+            )
         )
         device_status_interval = timedelta(
             minutes=self.entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         )
-    
+
         refresh_session = getattr(self, f"_v{version_suffix}_refresh_session")
         device_status = getattr(self, f"_v{version_suffix}_device_status")
-    
+
         await refresh_session()
         if version_suffix == "2":
             await self.discover_user_elevator()
-        self.hass.create_task(device_status())
+            refresh_session = self._scheduled_v2_session_refresh
+        self._initial_status_task = self.hass.async_create_task(device_status())
 
         self.tasks = [
             async_track_time_interval(self.hass, refresh_session, refresh_session_interval),
             async_track_time_interval(self.hass, device_status, device_status_interval)
         ]
 
+        if version_suffix == "2":
+            self.schedule_household_reads()
+
     async def stop(self):
         """Stop all running tasks and timers and close the HTTP session."""
+        self._stopping = True
         if self.tasks:
             for task in self.tasks:
                 task()
             self.tasks = []
+        initial = getattr(self, "_initial_status_task", None)
+        if initial is not None and not initial.done():
+            initial.cancel()
+            await asyncio.gather(initial, return_exceptions=True)
+        if self._session_refresh_task is not None:
+            self._session_refresh_task.cancel()
+            await asyncio.gather(self._session_refresh_task, return_exceptions=True)
+            self._session_refresh_task = None
+        light_tasks = [task for task, _ in self._pending_light_status.values()]
+        for task in light_tasks:
+            task.cancel()
+        if light_tasks:
+            await asyncio.gather(*light_tasks, return_exceptions=True)
+            self._pending_light_status.clear()
         # 세션을 닫지 않으면 다시 불러올 때마다 'Unclosed client session' 이 쌓입니다.
         # Close the session, or every reload leaves one open ("Unclosed client session").
         if not self.session.closed:
@@ -504,6 +598,10 @@ class BestinCenterAPI(CenterAPIv2):
                     if kwargs else f"{device_type}{'' if pos_id is None else pos_id}"
                 await self.request_home_device(device_type, room_id, unit_id, value)
         else:
+            if device_type == "mode":
+                if kwargs and kwargs.get("arm") == "away":
+                    await self.set_away_mode(room_id)
+                return
             if device_type == "elevator":
                 await self.elevator_call_request()
             else:
@@ -514,18 +612,24 @@ class BestinCenterAPI(CenterAPIv2):
                 await self.request_feature_command(device_type, room_id, unit_id, value)
 
     def get_devices_from_domain(self, domain: str) -> list:
-        """Get devices for a specific domain."""
-        entity_list = self.entity_groups.get(domain, set())
+        """Get devices for a specific domain.
+
+        플랫폼이 준비되기 전에 상태가 온 장치도 돌려줘요 (iparkapp.py 의
+        v1.4.20 수정과 같아요). 예전에는 이미 엔티티가 된 장치만 돌려줘서,
+        아이디 로그인처럼 시작이 빠르면 조명·도어락이 생기지 않았어요.
+        Also returns devices whose status arrived before the platform was
+        set up (the same fix iparkapp.py got in v1.4.20). This used to list
+        only devices that already had an entity, so with a fast start (the
+        ID login) the lights and doorlock never got entities.
+        """
         return [
-            self.devices[uid]
-            for uid in entity_list
-            if uid in self.devices
+            device for device in self.devices.values() if device.domain == domain
         ]
 
     def initial_device(self, device_id: str, sub_id: str | None, state: Any) -> dict:
         """Initialize a device with given parameters."""
         device_type, device_room = device_id.split("_")
-    
+
         did_suffix = f"_{sub_id}" if sub_id else ""
         device_id = f"{BRAND_PREFIX}_{device_id}{did_suffix}"
         # 표시명에는 식별자만 넣습니다. 친근한 유형 라벨은 device_info 레벨에서
@@ -533,7 +637,11 @@ class BestinCenterAPI(CenterAPIv2):
         # Entity name carries only room / sub-id; the friendly type label is
         # added once at device_info level. Keeping it here too produced ugly
         # doubled names like "BESTIN Temper Temper 1".
-        if sub_id:
+        if device_type == "energy" and sub_id in ENERGY_FRIENDLY_LABELS:
+            device_name = ENERGY_FRIENDLY_LABELS[sub_id]
+            if sub_id.startswith("avg_") and sub_id != "avg_elec":
+                device_name = device_name.replace("neighbor avg", "complex avg")
+        elif sub_id:
             sub_id_parts = sub_id.split("_")
             device_name = f"{device_room} {' '.join(sub_id_parts)}".strip()
         else:
@@ -541,7 +649,7 @@ class BestinCenterAPI(CenterAPIv2):
 
         if sub_id and not sub_id.isdigit():
             device_type = f"{device_type}:{''.join(filter(str.isalpha, sub_id))}"
-        
+
         if device_type not in MAIN_DEVICES:
             uid_suffix = f"-{self.get_short_hash(self.hub_id)}"
         else:
@@ -558,11 +666,18 @@ class BestinCenterAPI(CenterAPIv2):
             )
             self.devices[device_id] = DeviceProfile(
                 enqueue_command=self.enqueue_command,
-                domain=DEVICE_PLATFORM_MAP[device_type],
+                domain=self._device_domain(device_type),
                 unique_id=unique_id,
                 info=device_info,
             )
         return self.devices[device_id]
+
+    def _device_domain(self, device_type):
+        if device_type.startswith("energy:"):
+            return DEVICE_PLATFORM_MAP["energy"]
+        if device_type == "mode" and self.version != SMART_HOME_1:
+            return "alarm_control_panel"
+        return DEVICE_PLATFORM_MAP[device_type]
 
     def set_device(
         self, device_type: str, device_number: int, unit_id: str | None, status: Any
@@ -571,16 +686,11 @@ class BestinCenterAPI(CenterAPIv2):
         if device_type not in DEVICE_PLATFORM_MAP:
             LOGGER.error(f"Unsupported device type: {device_type}")
             return
-        
+
         device_id = f"{device_type}_{device_number}"
         device = self.initial_device(device_id, unit_id, status)
 
-        if unit_id and not unit_id.isdigit():
-            format_device = f"{device_type}:{''.join(filter(str.isalpha, unit_id))}"
-            device_platform = DEVICE_PLATFORM_MAP[format_device]
-        else:
-            device_platform = DEVICE_PLATFORM_MAP[device_type]
-        
+        device_platform = device.domain
         device_uid = device.unique_id
         device_info = device.info
         if device_uid not in self.entity_groups.get(device_platform, []):
@@ -613,7 +723,7 @@ class BestinCenterAPI(CenterAPIv2):
         self.set_device("elevator", 1, id, False)
         self.set_device("elevator", 1, f"floor_{id}", "-")
         self.set_device("elevator", 1, f"direction_{id}", "Idle")
-    
+
     def _parse_common_status(
         self, device_type: str, device_number: int, unit_num: str, unit_status: dict | str
     ):
@@ -635,7 +745,7 @@ class BestinCenterAPI(CenterAPIv2):
             status_value = status_key in ["set", "on"]
             if (
                 # Version 1 has one standby power cut-off per room
-                self.version == SMART_HOME_1 
+                self.version == SMART_HOME_1
                 and conv_unit_num.startswith("standbycut_")
                 and int(unit_num) > 1
             ):
@@ -647,6 +757,8 @@ class BestinCenterAPI(CenterAPIv2):
     ):
         """Parse thermostat status."""
         status_parts = unit_status.split("/")
+        if self.thermostat_division and not 5 <= float(status_parts[1]) <= 40:
+            return
         from .duty_cycle import PRESET_MODES_DEFAULT
         status_value = {
             ATTR_HVAC_MODE: HVACMode.HEAT if status_parts[0] == "on" else HVACMode.OFF,
@@ -673,7 +785,7 @@ class BestinCenterAPI(CenterAPIv2):
             "preset_modes": list(PRESET_MODES_DEFAULT),
         }
         self.set_device("temper", unit_num, None, status_value)
-    
+
     def _parse_ventil_status(
         self, device_number: int, unit_num: str, unit_status: str
     ):
@@ -692,7 +804,7 @@ class BestinCenterAPI(CenterAPIv2):
         """Update device status for v1 API."""
         if isinstance(args, datetime):
             self.last_update_time = args
-        
+
         await asyncio.gather(
             *[self.fetch_device_status("light", i) for i in range(6)],
             *[self.fetch_device_status("electric", i) for i in range(1, 6)],
@@ -751,7 +863,7 @@ class BestinCenterAPI(CenterAPIv2):
                 except ET.ParseError as e:
                     LOGGER.error(f"XML parsing error for {device_type}: {e}")
                     return
-                
+
                 status_infos = root.findall(".//status_info")
                 if not status_infos:
                     LOGGER.warning(f"No status info found for {device_type}")
@@ -767,13 +879,13 @@ class BestinCenterAPI(CenterAPIv2):
                         getattr(self, name)(device_number, unit_num[-1], unit_status)
         except Exception as ex:
             LOGGER.error(f"Error getting status for {device_type}: {ex}")
-    
+
     async def fetch_device_status(self, device_type: str, device_number: int = 1):
         """Fetch status for a specific device type."""
         params = {
             "req_action": "status"
         }
-        
+
         if device_type == "light":
             params["req_name"] = "remote_access_light" if device_number != 0 else "remote_access_livinglight"
             if device_number != 0:
@@ -790,10 +902,10 @@ class BestinCenterAPI(CenterAPIv2):
             params["req_name"] = "remote_access_ventil"
         elif device_type == "doorlock":
             params["req_name"] = "remote_access_doorlock"
-        
+
         url = f"http://{self.entry.data[CONF_IP_ADDRESS]}/mobilehome/data/getHomeDevice.php"
         await self._v1_fetch_status(url, params, device_type, device_number)
-    
+
     async def request_home_device(
         self, device_type: str, room_id: int, unit: str, value: str
     ):

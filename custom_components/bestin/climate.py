@@ -335,4 +335,7 @@ class BestinClimate(BestinDevice, RestoreEntity, ClimateEntity):
         keeps the HA UI honest. RS-485 / HDC paths are unaffected. The HDC API
         also has a ``version``, so ``_version_exists`` cannot tell them apart.
         """
+        step = getattr(getattr(self.hub, "api", None), "thermostat_step", None)
+        if isinstance(step, (int, float)) and not isinstance(step, bool) and step > 0:
+            return float(step)
         return 1.0 if self.hub.cntr_version == SMART_HOME_APP else 0.5

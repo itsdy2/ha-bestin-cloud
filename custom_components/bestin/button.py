@@ -9,7 +9,7 @@ from .hub import BestinHub
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    if CONF_UUID not in entry.data:
+    if CONF_UUID not in entry.data and "v2_account_id" not in entry.data:
         return
     hub = BestinHub.get_hub(hass, entry)
     supported = getattr(hub.api, "user_elevator_supported", None)

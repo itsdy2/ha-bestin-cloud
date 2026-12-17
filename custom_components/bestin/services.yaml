@@ -1,0 +1,3 @@
+refresh_dashboard_status:
+  name: Refresh dashboard status
+  description: Refreshes cloud lighting, heating, and ventilation when a recent request has not already refreshed them.

@@ -73,7 +73,8 @@
                 "title": "IPARK Smart Home Cloud 2.0",
                 "menu_options": {
                     "cloud_register": "Register using the wallpad (recommended)",
-                    "center_v2": "Connect an existing UUID"
+                    "center_v2": "Connect an existing UUID",
+                    "cloud_account": "Smart Home 2.0 account login"
                 }
             },
             "cloud_register": {
@@ -97,6 +98,16 @@
             "cloud_finish": {
                 "title": "Retry login after verification",
                 "description": "Wallpad verification succeeded. Submit to retry login only; registration and verification will not be repeated."
+            },
+            "cloud_account": {
+                "title": "Smart Home 2.0 account login",
+                "description": "Home Assistant stores your credentials for token renewal. If entering a server manually, verify the official complex address.",
+                "data": {
+                    "site": "Complex",
+                    "server": "Complex server",
+                    "username": "User ID",
+                    "password": "Password"
+                }
             }
         },
         "abort": {
@@ -118,7 +129,8 @@
             "cloud_invalid_complex": "Select a complex from the list.",
             "cloud_invalid_dong": "Enter a building number without leading zeros.",
             "cloud_invalid_ho": "Enter a unit number using digits and hyphens, without leading zeros.",
-            "cloud_invalid_alias": "Use 1–10 Korean/English letters, digits or supported punctuation, without spaces."
+            "cloud_invalid_alias": "Use 1–10 Korean/English letters, digits or supported punctuation, without spaces.",
+            "account_auth_failed": "Sign-in failed. Check your Smart Home credentials and complex approval."
         }
     },
     "options": {
@@ -142,7 +154,11 @@
                     "room_temp_sensor_3": "Room 3 temperature sensor",
                     "room_temp_sensor_4": "Room 4 temperature sensor",
                     "room_temp_sensor_5": "Room 5 temperature sensor",
-                    "room_temp_sensor_6": "Room 6 temperature sensor"
+                    "room_temp_sensor_6": "Room 6 temperature sensor",
+                    "car_poll": "Car entries"
+                },
+                "data_description": {
+                    "car_poll": "Fires an event with the plate when a car enters or leaves the complex's car park. Pick every 2 minutes if an automation uses it; with the regular update, events can arrive up to one scan interval late."
                 }
             },
             "report": {
@@ -176,6 +192,21 @@
         },
         "cloud_call_failed": {
             "message": "Could not confirm the elevator call. It was not retried automatically. Check the elevator before retrying; reload the integration if authorization errors persist."
+        },
+        "away_no_remote_disarm": {
+            "message": "Away mode can only be armed remotely, like the official app. To clear it, use the wallpad."
+        },
+        "away_arm_failed": {
+            "message": "Couldn't set away mode: it still reads off after the command, so the complex server may not have applied it. Try again in a moment."
+        }
+    },
+    "selector": {
+        "car_poll": {
+            "options": {
+                "off": "Off",
+                "regular": "With the regular update",
+                "fast": "Every 2 minutes (for automations)"
+            }
         }
     }
 }

@@ -21,6 +21,8 @@ from .const import (
     SMART_HOME_1,
     SMART_HOME_2,
     NEW_BINARY_SENSOR,
+    NEW_EVENT,
+    NEW_ALARM,
     NEW_CLIMATE,
     NEW_FAN,
     NEW_LIGHT,
@@ -469,6 +471,8 @@ class BestinHub:
     def async_signal_new_device(self, device_type: str) -> str:
         """Generate a signal for a new device."""
         new_device = {
+            NEW_EVENT: "bestin_new_event",
+            NEW_ALARM: "bestin_new_alarm",
             NEW_BINARY_SENSOR: "bestin_new_binary_sensor",
             NEW_CLIMATE: "bestin_new_climate",
             NEW_FAN: "bestin_new_fan",

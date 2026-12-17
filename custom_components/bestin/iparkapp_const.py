@@ -81,7 +81,7 @@ RESULT_ERRORS_FATAL = ("deny", "fail")
 # and the door lock; override in the integration options. Raised from 30 to
 # 60 in v1.4.15: changes made from HA show at once, so the poll only has to
 # catch changes made at the wallpad.
-DEFAULT_POLL_INTERVAL = 60
+DEFAULT_POLL_INTERVAL = 1  # minutes
 
 # 난방(온도조절기) 폴링 간격(초). 실내 온도는 천천히 변하고, 듀티 사이클
 # 제어 주기도 10~30분이라 5분이면 충분합니다.

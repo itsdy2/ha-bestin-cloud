@@ -420,7 +420,7 @@ class BestinIparkAppAPI:
         await self._prime_session()
 
         poll_interval = timedelta(
-            seconds=self.entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_POLL_INTERVAL)
+            minutes=self.entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_POLL_INTERVAL)
         )
         refresh_interval = timedelta(minutes=DEFAULT_SESSION_REFRESH_MINUTES)
 

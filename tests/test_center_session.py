@@ -17,6 +17,7 @@ import logging
 import os
 import sys
 import types
+from unittest.mock import AsyncMock, MagicMock, patch
 
 REPO = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -83,7 +84,7 @@ class _FakeSession:
 
 
 sys.modules["aiohttp"].ClientSession = _FakeSession
-for _exc in ("ConfigEntryAuthFailed", "ConfigEntryNotReady"):
+for _exc in ("ConfigEntryAuthFailed", "ConfigEntryNotReady", "HomeAssistantError"):
     setattr(sys.modules["homeassistant.exceptions"], _exc, type(_exc, (Exception,), {}))
 # @callback must stay identity, otherwise the decorated coroutines vanish.
 sys.modules["homeassistant.core"].callback = lambda func: func
@@ -196,10 +197,251 @@ async def test_position_zero():
     check("position 0 stays 0, no position uses the room", sent, ["state0", "state3", "state2"])
 
 
+async def test_light_command_confirmation():
+    for accepted, requested, readings, expected_reads in (
+        (True, "on", ["off", "on"], 2),
+        (True, "off", ["off"], 1),
+        (True, "on", ["off", "off", "off"], 2),
+        (True, "on", [None], 1),
+        (False, "on", [], 0),
+    ):
+        api = make_api()
+        api.entry.data = {center.CONF_SESSION: {
+            center.CONF_URL: "https://example.test", "access-token": "fake",
+        }}
+
+        def response(payload):
+            context = MagicMock()
+            context.__aenter__.return_value = types.SimpleNamespace(
+                status=200, raise_for_status=lambda: None,
+                json=AsyncMock(return_value=payload),
+            )
+            return context
+
+        api.session.put = MagicMock(return_value=response({"result": "ok" if accepted else "error"}))
+        api.session.get = MagicMock(side_effect=[
+            response({"result": "ok", "units": [{"unit": "switch2", "state": state}]})
+            if state is not None else OSError("offline")
+            for state in readings
+        ])
+        api.set_device = MagicMock()
+        with patch.object(center.asyncio, "sleep", new_callable=AsyncMock):
+            try:
+                await api.enqueue_command("bestin_livinglight_1_2", None, switch=requested)
+            except center.HomeAssistantError:
+                check("only rejected commands raise", accepted, False)
+            else:
+                check("accepted command returns normally", accepted, True)
+
+        writes = [call.kwargs["json"] for call in api.session.put.call_args_list]
+        check("light command sent once", writes, [{"unit": "switch2", "state": requested}])
+        check("light status reads", api.session.get.call_count, expected_reads)
+        check("reported light states", [call.args[-1] for call in api.set_device.call_args_list],
+              [state == "on" for state in readings[:expected_reads] if state is not None])
+
+
+async def test_grouped_light_status_reads():
+    api = make_api()
+    api.entry.data = {center.CONF_SESSION: {
+        center.CONF_URL: "https://example.test", "access-token": "fake",
+    }}
+    response = MagicMock()
+    response.__aenter__.return_value = types.SimpleNamespace(
+        status=200, raise_for_status=lambda: None, json=AsyncMock(return_value={"result": "ok"}),
+    )
+    api.session.put = MagicMock(return_value=response)
+    api.fetch_feature_status = AsyncMock(side_effect=[{"1": "off", "2": "on"}, {"1": "on", "2": "on"}])
+
+    await asyncio.gather(
+        api.enqueue_command("bestin_light_3_1", None, switch="on"),
+        api.enqueue_command("bestin_light_3_2", None, switch="on"),
+    )
+
+    check("each light command sent once", api.session.put.call_count, 2)
+    check("same room shares the initial read and retry", api.fetch_feature_status.await_args_list,
+          [(('light', 3), {}), (('light', 3), {})])
+
+
+async def test_light_command_during_final_status_read():
+    api = make_api()
+    final_read_started = asyncio.Event()
+    finish_final_read = asyncio.Event()
+    reads = []
+
+    async def read(device_type, room_id):
+        reads.append((device_type, room_id))
+        if len(reads) == 1:
+            return {"1": "off"}
+        if len(reads) == 2:
+            final_read_started.set()
+            await finish_final_read.wait()
+            return {"1": "on", "2": "off"}
+        return {"1": "on", "2": "on"}
+
+    api.fetch_feature_status = read
+    first = asyncio.create_task(api._confirm_light_status("light", 3, "1", "on"))
+    await asyncio.wait_for(final_read_started.wait(), timeout=5)
+    second = asyncio.create_task(api._confirm_light_status("light", 3, "2", "on"))
+    await asyncio.sleep(0)
+    check("late command waits for the running read", reads, [("light", 3)] * 2)
+    finish_final_read.set()
+    await asyncio.gather(first, second)
+    check("late command gets a fresh confirmation", reads, [("light", 3)] * 3)
+
+
+async def test_session_recovery():
+    class Unauthorized(Exception):
+        status = 401
+
+    async def scenario(failure=None, rejected_again=False):
+        api = make_api()
+        old, new = {"access-token": "old"}, {"access-token": "new"}
+        api.entry.data = {center.CONF_SESSION: old}
+        api.entry.async_start_reauth = MagicMock()
+        started, release = asyncio.Event(), asyncio.Event()
+        reads = []
+
+        async def login():
+            started.set()
+            await release.wait()
+            if failure:
+                raise failure
+            api.entry.data = {center.CONF_SESSION: new}
+
+        async def read(feature, room, session):
+            reads.append((room, session))
+            if session is old or rejected_again:
+                raise Unauthorized()
+            return {"1": "on"}
+
+        api._v2_refresh_session = AsyncMock(side_effect=login)
+        api._read_feature_status = read
+        with patch.object(center.aiohttp, "ClientResponseError", Unauthorized):
+            first = asyncio.create_task(api.fetch_feature_status("light", 1))
+            await asyncio.wait_for(started.wait(), timeout=3)
+            second = asyncio.create_task(api.fetch_feature_status("light", 2))
+            scheduled = asyncio.create_task(api._refresh_running_session())
+            await asyncio.sleep(0)
+            release.set()
+            result = await asyncio.gather(first, second, scheduled)
+            check("concurrent refresh runs one login", api._v2_refresh_session.await_count, 1)
+            check("failed GETs retry at most once", len(reads), 2 if failure else 4)
+            check("read recovery result", result[:2],
+                  [None, None] if failure or rejected_again else [{"1": "on"}] * 2)
+            if failure or rejected_again:
+                await api.fetch_feature_status("light", 3)
+                check("failed recovery suppresses more logins", api._v2_refresh_session.await_count, 1)
+            else:
+                await api.fetch_feature_status("light", 3)
+                check("healthy GET needs no login", api._v2_refresh_session.await_count, 1)
+            check("only invalid device authorization starts reauth",
+                  api.entry.async_start_reauth.call_count,
+                  int(isinstance(failure, center.ConfigEntryAuthFailed)))
+        await api.stop()
+
+    await scenario()
+    await scenario(rejected_again=True)
+    await scenario(center.ConfigEntryAuthFailed())
+    await scenario(center.ConfigEntryNotReady())
+
+
+async def test_cloud_v2_regressions():
+    api = make_api()
+    api.entry.data = {center.CONF_SESSION: {center.CONF_URL: "https://example.test", "access-token": "old"}}
+    api.read_household_status = AsyncMock()
+    api.features_list = [{"name": feature, "quantity": 1}
+                         for feature in ("light", "gas", "elevator", "onepass", "lobby")]
+    started, release = asyncio.Event(), asyncio.Event()
+    async def read(name, room):
+        if name == "light":
+            started.set()
+            await release.wait()
+        return {"1": "on"}
+
+    api.fetch_feature_status = AsyncMock(side_effect=read)
+    dashboard = asyncio.create_task(api.refresh_dashboard_status())
+    await asyncio.wait_for(started.wait(), 2)
+    scheduled = asyncio.create_task(api._refresh_v2_status(scheduled=True))
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.wait_for(asyncio.gather(dashboard, scheduled), 2)
+    await api.refresh_dashboard_status()
+    check("overlap reads each status once and skips call-only features",
+          [c.args for c in api.fetch_feature_status.await_args_list], [("light", 1), ("gas", 1)])
+    check("one regular household read", api.read_household_status.await_count, 1)
+
+    api.fetch_feature_status = AsyncMock(return_value={"1": "on"})
+    await api.process_features([{"name":"thermostat", "quantity":1, "division":3, "option":"0.5"}])
+    check("division thermostat queries", [c.args for c in api.fetch_feature_status.await_args_list],
+          [("thermostat", 1, f"room{n}") for n in range(1, 4)])
+
+    def response(body):
+        ctx = MagicMock()
+        ctx.__aenter__.return_value = types.SimpleNamespace(
+            status=200, raise_for_status=MagicMock(), json=AsyncMock(return_value=body))
+        return ctx
+
+    api.session.put = MagicMock(return_value=response({"result":"ok"}))
+    api.ventil_units[1] = "ventil-A"
+    await api.enqueue_command("bestin_ventil_1", None, set_percentage="high")
+    check("ventilation unit and mode", api.session.put.call_args.kwargs["json"],
+          {"unit":"ventil-A", "state":"high", "mode":""})
+    await api.enqueue_command("bestin_thermostat_3", None, room="on/23.5/21")
+    check("specific thermostat command", api.session.put.call_args.kwargs["json"],
+          {"unit":"room3", "state":"on/23.5"})
+    check("thermostat read after write", api.fetch_feature_status.await_args.args,
+          ("thermostat", 1, "room3"))
+    api.session.put.side_effect = TimeoutError()
+    try:
+        await api.enqueue_command("bestin_ventil_1", None, set_percentage="high")
+    except center.HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("timeout not reported")
+    check("writes are never replayed", api.session.put.call_count, 3)
+
+    api.session.put.side_effect = None
+    api.fetch_feature_status = AsyncMock(side_effect=[None, {"mode1":"normal"}, {"mode1":"unoccupied"}])
+    try:
+        await api.enqueue_command("bestin_mode_1", None, arm="away")
+    except center.HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("unknown away state must prevent arming")
+    check("no away command on stale state", api.session.put.call_count, 3)
+    with patch.object(center.asyncio, "sleep", new_callable=AsyncMock):
+        await api.enqueue_command("bestin_mode_1", None, arm="away")
+    check("arm only from normal", api.session.put.call_args.kwargs["json"],
+          {"unit":"mode1", "state":"unoccupied"})
+
+    class Unauthorized(Exception):
+        status = 401
+
+    bad = response({})
+    bad.__aenter__.return_value.raise_for_status.side_effect = Unauthorized()
+    api.session.get = MagicMock(side_effect=[bad, response({"result":"ok","features":[]})])
+    async def login():
+        api.entry.data[center.CONF_SESSION] = {center.CONF_URL:"https://example.test", "access-token":"new"}
+    api._v2_refresh_session = AsyncMock(side_effect=login)
+    with patch.object(center.aiohttp, "ClientResponseError", Unauthorized):
+        await api.fetch_feature_list()
+    check("list retries once after 401", api.session.get.call_count, 2)
+    check("list uses renewed token", api.session.get.call_args.kwargs["headers"]["access-token"], "new")
+    api._session_recovery_failed = True
+    await api._refresh_running_session()
+    check("successful login clears failed recovery", api._session_recovery_failed, False)
+    await api.stop()
+
+
 async def main():
+    await test_cloud_v2_regressions()
     await test_stop_closes_session()
     await test_failed_start_closes_session()
     await test_position_zero()
+    await test_light_command_confirmation()
+    await test_grouped_light_status_reads()
+    await test_light_command_during_final_status_read()
+    await test_session_recovery()
 
 
 asyncio.run(main())

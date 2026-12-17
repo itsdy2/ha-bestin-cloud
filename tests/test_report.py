@@ -183,6 +183,8 @@ for _ in range(400):
     api._note("status", cls="x")
 check("event log is capped", len(api.diagnostics_snapshot()["events"]), 300)
 
+for key in ("v2_account_id", "v2_account_url", "v2_account_password"):
+    check("account field redacted", report.scrub_obj({key: "private"})[key], report.REDACTED)
 clean = report.scrub_obj({"gateway": snap, "entry": ENTRY_DATA}, SECRETS)
 text = json.dumps(clean, ensure_ascii=False)
 check("snapshot is JSON-safe", isinstance(text, str), True)

@@ -73,7 +73,8 @@
                 "title": "IPARK 스마트홈 클라우드 2.0",
                 "menu_options": {
                     "cloud_register": "월패드 인증으로 새 기기 등록 (권장)",
-                    "center_v2": "기존 UUID로 연결"
+                    "center_v2": "기존 UUID로 연결",
+                    "cloud_account": "스마트홈 2.0 계정 로그인"
                 }
             },
             "cloud_register": {
@@ -97,6 +98,16 @@
             "cloud_finish": {
                 "title": "등록 후 로그인 다시 시도",
                 "description": "월패드 인증은 완료됐습니다. 제출하면 로그인만 다시 시도합니다. 기기를 다시 등록하지 않습니다."
+            },
+            "cloud_account": {
+                "title": "스마트홈 2.0 계정 로그인",
+                "description": "토큰 갱신을 위해 계정 정보를 Home Assistant에 저장합니다. 직접 입력할 때는 단지의 공식 서버 주소를 확인하세요.",
+                "data": {
+                    "site": "단지",
+                    "server": "단지 서버 주소",
+                    "username": "아이디",
+                    "password": "비밀번호"
+                }
             }
         },
         "abort": {
@@ -118,7 +129,8 @@
             "cloud_invalid_complex": "목록에서 단지를 선택하세요.",
             "cloud_invalid_dong": "동은 0으로 시작하지 않는 숫자로 입력하세요.",
             "cloud_invalid_ho": "호는 0으로 시작하지 않는 숫자와 하이픈으로 입력하세요.",
-            "cloud_invalid_alias": "기기 이름은 공백 없이 한글·영문·숫자·허용 특수문자로 1~10자 입력하세요."
+            "cloud_invalid_alias": "기기 이름은 공백 없이 한글·영문·숫자·허용 특수문자로 1~10자 입력하세요.",
+            "account_auth_failed": "로그인이 거부되었습니다. 스마트홈 계정과 단지 승인 상태를 확인하세요."
         }
     },
     "options": {
@@ -142,7 +154,11 @@
                     "room_temp_sensor_3": "3번 방 온도 센서 / Room 3 temperature sensor",
                     "room_temp_sensor_4": "4번 방 온도 센서 / Room 4 temperature sensor",
                     "room_temp_sensor_5": "5번 방 온도 센서 / Room 5 temperature sensor",
-                    "room_temp_sensor_6": "6번 방 온도 센서 / Room 6 temperature sensor"
+                    "room_temp_sensor_6": "6번 방 온도 센서 / Room 6 temperature sensor",
+                    "car_poll": "차량 입출차 / Car entries"
+                },
+                "data_description": {
+                    "car_poll": "단지 주차장에 차량이 들어오거나 나갈 때 차량 번호와 함께 이벤트를 보내요. 자동화에 쓰려면 '2분마다'를 고르세요. 정기 조회와 함께 사용하면 이벤트가 스캔 간격만큼 늦게 올 수 있어요. / Fires an event with the plate when a car enters or leaves the complex's car park. Pick every 2 minutes if an automation uses it; with the regular update, events can arrive up to one scan interval late."
                 }
             },
             "report": {
@@ -176,6 +192,21 @@
         },
         "cloud_call_failed": {
             "message": "엘리베이터 호출 결과를 확인하지 못했습니다. 중복 호출을 피하려고 자동 재시도하지 않았습니다. 인증 오류가 계속되면 통합을 다시 불러오세요."
+        },
+        "away_no_remote_disarm": {
+            "message": "외출방범은 공식 앱처럼 원격으로는 설정만 할 수 있어요. 해제할 때는 월패드를 직접 이용해 주세요."
+        },
+        "away_arm_failed": {
+            "message": "외출방범을 설정하지 못했어요. 명령을 보냈는데도 여전히 해제 상태로 나와요. 단지 서버가 명령을 적용하지 못한 것 같으니, 잠시 뒤에 다시 시도해 주세요."
+        }
+    },
+    "selector": {
+        "car_poll": {
+            "options": {
+                "off": "끄기 / Off",
+                "regular": "정기 조회와 함께 / With the regular update",
+                "fast": "2분마다 (자동화용) / Every 2 minutes (for automations)"
+            }
         }
     }
 }

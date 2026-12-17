@@ -23,12 +23,14 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
             if door_id == "2":
                 raise cloud.CloudError("request_failed")
         hub = types.SimpleNamespace(api=types.SimpleNamespace(user_elevator_supported=False,
-            lobby_doors=[{"id": "1", "lobby_name": "정문"}, {"id": "2", "lobby_name": "후문"}],
+            lobby_doors=[{"id": "1", "lobby_name": "정문"}, {"id": "2", "lobby_name": "후문"},
+                         {"id": "3", "lobby_name": "지하"}],
             request_open_door=request), hub_id="device", available=True)
         buttons = []
         await ns["async_setup_entry"](hub, types.SimpleNamespace(data={"uuid": "u"}), buttons.extend)
-        self.assertEqual(len(buttons), 2)
-        self.assertNotEqual(buttons[0]._attr_unique_id, buttons[1]._attr_unique_id)
+        self.assertEqual([button._attr_unique_id for button in buttons], [
+            "device_lobby_door_1", "device_lobby_door_2", "device_lobby_door_3",
+        ])
         self.assertEqual(buttons[0]._attr_translation_placeholders, {"door": "정문"})
         await buttons[0].async_press()
         with self.assertRaises(HAError) as error:

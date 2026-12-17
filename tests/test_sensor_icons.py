@@ -24,6 +24,8 @@ REPO = os.path.join(
 
 class _Platform(enum.Enum):
     BUTTON = "button"
+    EVENT = "event"
+    ALARM_CONTROL_PANEL = "alarm_control_panel"
     BINARY_SENSOR = "binary_sensor"
     CLIMATE = "climate"
     FAN = "fan"

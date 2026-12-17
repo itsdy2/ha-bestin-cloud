@@ -22,6 +22,8 @@ REPO = os.path.join(ROOT, "custom_components", "bestin")
 
 class _Platform(enum.Enum):
     BUTTON = "button"
+    EVENT = "event"
+    ALARM_CONTROL_PANEL = "alarm_control_panel"
     BINARY_SENSOR = "binary_sensor"
     CLIMATE = "climate"
     FAN = "fan"
@@ -318,6 +320,30 @@ try:
     check("hub device gets the detected mode", _device_registry.models, ["General-generation"])
 except Exception as ex:  # noqa: BLE001
     check("new RS-485 install finishes setup", repr(ex), None)
+
+async def cloud_session_updates():
+    session_key = integration.CONF_SESSION
+    entry = types.SimpleNamespace(
+        entry_id="cloud", title="BESTIN", options={"interval": 30},
+        data={session_key: {"url": "https://example.test", "access-token": "old"}},
+    )
+    reloaded = []
+
+    async def reload(entry_id):
+        reloaded.append(entry_id)
+
+    hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_reload=reload))
+    listener = integration._entry_update_listener(entry)
+    entry.data = {session_key: {"url": "https://example.test", "access-token": "new"}}
+    await listener(hass, entry)
+    check("cloud token rotation keeps the active connection", reloaded, [])
+    entry.options = {"interval": 20}
+    await listener(hass, entry)
+    check("cloud polling option change reloads BESTIN", reloaded, ["cloud"])
+
+
+asyncio.run(cloud_session_updates())
+
 
 # Fixes found in laz-'s fork (github.com/laz-/ha-bestin).
 CM = hub_module.ConnectionManager

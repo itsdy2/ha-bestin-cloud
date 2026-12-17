@@ -1,12 +1,27 @@
 # Changes
 
-## Unreleased
+## 1.6.0 — 2026-12-18
+
+- Add optional Smart Home 2.0 account sign-in and password renewal.
+- Use the reported ventilation unit, support per-room thermostats and surface rejected commands.
+- Share 401 recovery for status reads, including the initial feature list. Never replay writes.
+- Keep scheduled reads when dashboard refresh overlaps. Exclude elevator and lobby actions.
+- Add monthly energy readings, away arming and opt-in vehicle events with a persistent checkpoint.
+- Include a standalone BESTIN 3.0 diagnostic script outside the integration.
+- Adapt selected upstream changes from dlxmax/ha-bestin-fork through c9e3dd2.
 
 - Discover cloud 2.0 onepass lobby doors and add one open button per door.
 - Reuse current session tokens and aliases; isolate discovery failures from other devices.
 - Validate door responses, encode door IDs and never retry opening requests automatically.
 - Add Korean/English labels, usage instructions and offline protocol/platform/runtime tests.
 - Live door listing and opening have not been tested; no running HA was modified.
+
+## 1.5.1 — 2026-11-19
+
+- Fix the Smart Home 2.0 wallpad registration menu in Home Assistant.
+- Complete registration when the verification response is not a JSON object, after validating the resulting login session.
+- Use the upstream User-Agent for cloud device requests, elevator capability checks, and elevator calls.
+- Verified in one household: wallpad registration, light state retrieval, and a down elevator call without a wallpad IP.
 
 ## 1.5.0 — 2026-11-17
 

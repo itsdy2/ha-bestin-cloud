@@ -28,6 +28,46 @@ def extract_method(filename, class_name, method, scope):
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_account_configuration_and_reauth(self):
+        import hashlib
+        from unittest.mock import AsyncMock, MagicMock
+        import voluptuous as vol
+        login = AsyncMock(return_value={"access-token": "new", "site_name": "Complex"})
+        scope = dict(vol=vol, cv=types.SimpleNamespace(string=str), selector=lambda spec:str,
+                     CONF_USERNAME="username", CONF_PASSWORD="password", CONF_SESSION="session",
+                     CONF_V2_ACCOUNT_URL="v2_account_url", CONF_V2_ACCOUNT_ID="v2_account_id",
+                     CONF_V2_ACCOUNT_PASSWORD="v2_account_password",
+                     validate_session=cloud.validate_session, CloudError=cloud.CloudError,
+                     v2_account_base_url=lambda url:url, async_get_clientsession=lambda hass:None,
+                     login_account=login, hashlib=hashlib)
+        method = extract_method("config_flow.py", "ConfigFlow", "async_step_cloud_account", scope)
+        owner = types.SimpleNamespace(
+            hass=None, _account_sites=[{"code":"01", "name":"A", "url":"https://site.example"}],
+            async_show_form=lambda **kw:kw, async_create_entry=lambda **kw:kw,
+            async_set_unique_id=AsyncMock(), _abort_if_unique_id_configured=MagicMock(),
+            async_update_reload_and_abort=lambda entry, **kw:kw)
+        form = await method(owner)
+        user = form["data_schema"]({"site":"01","username":"tester","password":"fixture"})
+        data = (await method(owner, user))["data"]
+        self.assertNotIn("tester", owner.async_set_unique_id.await_args.args[0])
+        self.assertEqual(data["v2_account_url"], "https://site.example")
+        owner._cloud_reauth_entry = types.SimpleNamespace(data=data)
+        form = await method(owner)
+        update = await method(owner, form["data_schema"]({"password":"changed"}))
+        self.assertEqual(update["data_updates"]["v2_account_id"], "tester")
+        self.assertEqual(update["data_updates"]["v2_account_password"], "changed")
+        login.side_effect = cloud.CloudError("auth_failed")
+        self.assertEqual((await method(owner, {"password":"bad"}))["errors"]["base"], "account_auth_failed")
+
+    async def test_car_diagnostic_redaction(self):
+        tree = ast.parse((ROOT / "diagnostics.py").read_text(encoding="utf-8"))
+        node = next(v for v in tree.body if getattr(v,"name",None) == "_devices")
+        scope = {"Any":object}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "diagnostics.py", "exec"), scope)
+        info = types.SimpleNamespace(device_type="car", state={"plate":"private","location":"private"})
+        hub = types.SimpleNamespace(api=types.SimpleNamespace(devices={"car":types.SimpleNamespace(info=info)}))
+        self.assertNotIn("private", repr(scope["_devices"](hub)))
+
     async def test_discovery_capabilities_and_failures(self):
         from test_cloud import Session, Response
         scope = {"CloudAPI": cloud.CloudAPI, "CloudError": cloud.CloudError,

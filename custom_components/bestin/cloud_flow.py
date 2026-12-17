@@ -19,6 +19,8 @@ class CloudRegistrationFlow:
 
     async def async_step_reauth(self, entry_data):
         self._cloud_reauth_entry = self._get_reauth_entry()
+        if "v2_account_id" in entry_data:
+            return await self.async_step_cloud_account()
         self._cloud_uuid = entry_data["uuid"]
         return await self.async_step_cloud_register()
 

@@ -92,7 +92,10 @@ def _devices(hub: Any) -> list[dict[str, Any]]:
                 "domain": getattr(profile, "domain", None),
                 "device_type": getattr(info, "device_type", None),
                 "room": getattr(info, "room", None),
-                "state": repr(getattr(info, "state", None))[:300],
+                "state": (
+                    "[redacted]" if getattr(info, "device_type", None) == "car"
+                    else repr(getattr(info, "state", None))[:300]
+                ),
             }
         )
     return out

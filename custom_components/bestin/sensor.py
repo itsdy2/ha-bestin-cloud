@@ -319,4 +319,7 @@ class BestinSensor(BestinDevice, SensorEntity):
         """Number of decimals HA should show by default."""
         if self._no_reading:
             return None
-        return SUGGESTED_PRECISION.get(self._key)
+        precision = SUGGESTED_PRECISION.get(self._key)
+        if precision and self._key.endswith("heat") and getattr(self.hub.api, "site_energy", 0):
+            return 2
+        return precision

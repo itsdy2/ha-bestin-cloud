@@ -22,6 +22,8 @@ REPO = os.path.join(ROOT, "custom_components", "bestin")
 
 class _Platform(enum.Enum):
     BUTTON = "button"
+    EVENT = "event"
+    ALARM_CONTROL_PANEL = "alarm_control_panel"
     BINARY_SENSOR = "binary_sensor"
     CLIMATE = "climate"
     FAN = "fan"
@@ -232,6 +234,67 @@ def cloud_api(version):
     return api
 
 
+async def household_checks():
+    from unittest.mock import AsyncMock, MagicMock
+    from datetime import datetime
+    api = cloud_api(const.SMART_HOME_2)
+    api.entry = types.SimpleNamespace(options={}, data={})
+    api._init_household()
+    api.get_cloud_json = AsyncMock()
+    await api.read_household_status()
+    check("no optional requests by default", api.get_cloud_json.await_count, 0)
+    api.site_energy = 2
+    now = datetime.now()
+    api.get_cloud_json.return_value = [{
+        "ENERGY_YEAR":now.year, "ENERGY_MONTH":now.month,
+        "ENERGY_USE01":12.5, "PYE_AVG01":15, "ENERGY_USE02":6, "ALL_AVG02":4.5,
+    }]
+    await api.read_household_status()
+    await api.read_household_status()
+    check("energy initial read only", api.get_cloud_json.await_count, 1)
+    check("energy registered before platform", [d.info.state for d in api.get_devices_from_domain("sensor")],
+          [12.5, 15., 6., 4.5])
+    check("energy label", api.devices["bestin_energy_1_mine_elec"].info.name, "Electricity")
+    api.set_device("mode", 1, None, "normal")
+    check("away arm platform", api.devices["bestin_mode_1"].domain, "alarm_control_panel")
+    api.car_poll = const.CAR_POLL_REGULAR
+    api._car_reads_wanted = lambda: True
+    api._car_load_last_id = AsyncMock(return_value=3)
+    api._car_save_last_id = MagicMock()
+    api.get_cloud_json.return_value = [{"id":5,"car_mode":"2"},{"id":4,"car_mode":"1"},{"id":3,"car_mode":"1"}]
+    await api.fetch_cars()
+    await api.fetch_cars()
+    check("ordered vehicle events without duplicates", [r["id"] for r in api.car_queue], [4,5])
+    check("car storage checkpoint", api._car_save_last_id.call_args.args, (5,))
+    check("event entity", api.devices["bestin_car_1"].domain, "event")
+    check("stable car id", api.devices["bestin_car_1"].unique_id, api._car_unique_id())
+
+    api.car_loaded = False
+    api.car_queue.clear()
+    api._car_load_last_id = AsyncMock(return_value=None)
+    await api.fetch_cars()
+    check("first poll never replays old vehicle events", list(api.car_queue), [])
+    account = _load("v2_account")
+    session = MagicMock()
+    token = session.post.return_value.__aenter__.return_value
+    token.status = 200
+    token.text = AsyncMock(return_value='{"access-token":"test-token"}')
+    data = {const.CONF_V2_ACCOUNT_ID:"tester", const.CONF_V2_ACCOUNT_PASSWORD:"fixture",
+            const.CONF_V2_ACCOUNT_URL:"http://example.test"}
+    result = await account.login_account(session, data)
+    check("account server upgraded", session.post.call_args.args[0], "https://example.test/v2/api/token")
+    check("no account redirects", session.post.call_args.kwargs["allow_redirects"], False)
+    check("account door alias", result["alias"], "Home Assistant")
+    token.status = 401
+    try:
+        await account.login_account(session, data)
+    except center.CloudError as exc:
+        check("account errors do not contain secrets", str(exc), "auth_failed")
+    else:
+        raise AssertionError("401 did not trigger account reauthentication")
+
+
+asyncio.run(household_checks())
 api = cloud_api(const.SMART_HOME_2)
 api._parse_common_status("doorlock", 1, "1", "on")
 check("cloud door lock is a switch", next(iter(api.devices.values())).domain, "switch")

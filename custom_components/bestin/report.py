@@ -40,6 +40,7 @@ _PACKAGE = __package__ or "custom_components.bestin"
 
 # 값 전체를 가리는 키 / Keys whose whole value is hidden.
 TO_REDACT: set[str] = {
+    "v2_account_id", "v2_account_password", "v2_account_url",
     "password",
     "username",
     "iparkapp_password",

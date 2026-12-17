@@ -7,8 +7,8 @@ import re
 from datetime import datetime
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -44,6 +44,18 @@ IPARKAPP_RETRY_SECONDS = 300
 # entry_id → monotonic timestamp of the last real login attempt. Module-level
 # so it survives the config entry being torn down and set up again.
 _LAST_IPARKAPP_ATTEMPT: dict[str, float] = {}
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Convert stored iPark polling intervals from seconds to minutes."""
+    if entry.version != 1:
+        return False
+    if entry.minor_version < 2:
+        options = dict(entry.options)
+        if CONF_IPARKAPP_SITE in entry.data and CONF_SCAN_INTERVAL in options:
+            options[CONF_SCAN_INTERVAL] /= 60
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    return True
 
 
 def _cleanup_stale_doorlock_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -428,6 +440,23 @@ def _register_hub_device(hass: HomeAssistant, entry: ConfigEntry, hub: BestinHub
     _cleanup_heat_supply_sensors(hass, entry)
 
 
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the read-only dashboard refresh action."""
+    async def refresh_status(call: ServiceCall) -> None:
+        from .center import BestinCenterAPI
+
+        gateways = [
+            hub.api
+            for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+            if isinstance((hub := hass.data.get(DOMAIN, {}).get(entry.entry_id)), BestinHub)
+            and isinstance(hub.api, BestinCenterAPI)
+        ]
+        await asyncio.gather(*(gateway.refresh_dashboard_status() for gateway in gateways))
+
+    hass.services.async_register(DOMAIN, "refresh_dashboard_status", refresh_status)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the BESTIN integration.
 
@@ -518,7 +547,7 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hub.shutdown)
     )
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_on_unload(entry.add_update_listener(_entry_update_listener(entry)))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -546,6 +575,28 @@ async def async_remove_config_entry_device(
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle options update."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _entry_update_listener(entry: ConfigEntry):
+    """Keep the active cloud connection when only its access token changes."""
+    if CONF_IPARKAPP_SITE in entry.data or "access-token" not in entry.data.get(CONF_SESSION, {}):
+        return _async_update_listener
+
+    def settings(entry: ConfigEntry):
+        data = dict(entry.data)
+        session = dict(data.get(CONF_SESSION, {}))
+        session.pop("access-token", None)
+        if CONF_SESSION in data:
+            data[CONF_SESSION] = session
+        return entry.title, entry.options, data
+
+    initial_settings = settings(entry)
+
+    async def reload_on_settings_change(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        if settings(entry) != initial_settings:
+            await _async_update_listener(hass, entry)
+
+    return reload_on_settings_change
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 import asyncio
+import hashlib
 import voluptuous as vol
 
 from homeassistant.core import callback
@@ -35,7 +36,9 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from .cloud import CloudAPI, CloudError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from .cloud import CloudAPI, CloudError, validate_session
+from .v2_account import login_account, v2_account_base_url
 from .cloud_flow import CloudRegistrationFlow
 from .hub import BestinHub
 from .const import (
@@ -45,6 +48,8 @@ from .const import (
     CONF_VERSION_1,
     CONF_VERSION_2,
     CONF_SESSION,
+    CONF_CAR_POLL, CAR_POLL_MODES, DEFAULT_CAR_POLL,
+    CONF_V2_ACCOUNT_URL, CONF_V2_ACCOUNT_ID, CONF_V2_ACCOUNT_PASSWORD,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_MAX_SEND_RETRY,
@@ -84,6 +89,7 @@ class ConfigFlow(CloudRegistrationFlow, ConfigFlow, domain=DOMAIN):
     """Handle a config flow for BESTIN."""
 
     VERSION = 1
+    MINOR_VERSION = 2
     data: dict[str, Any] = {}
 
     @staticmethod
@@ -255,10 +261,7 @@ class ConfigFlow(CloudRegistrationFlow, ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if user_input[CONF_VERSION] == CONF_VERSION_1:
                 return await self.async_step_center_v1()
-            else:
-                return self.async_show_menu(
-                    step_id="cloud_method", menu_options=["cloud_register", "center_v2"],
-                )
+            return await self.async_step_cloud_method()
 
         return self.async_show_form(
             step_id="center",
@@ -273,6 +276,61 @@ class ConfigFlow(CloudRegistrationFlow, ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders={"center_guide_url": CENTER_GUIDE_URL},
         )
+
+    async def async_step_cloud_method(self) -> ConfigFlowResult:
+        """Offer wallpad registration, existing UUID or account sign-in."""
+        return self.async_show_menu(
+            step_id="cloud_method", menu_options=["cloud_register", "center_v2", "cloud_account"],
+        )
+
+    async def async_step_cloud_account(self, user_input=None):
+        """Sign in using the complex server and the Smart Home 2.0 account."""
+        entry = getattr(self, "_cloud_reauth_entry", None)
+        errors = {}
+        fields = {}
+        sites = {}
+        if not entry:
+            if not hasattr(self, "_account_sites"):
+                try:
+                    self._account_sites = await self._cloud_api().complexes()
+                except CloudError:
+                    self._account_sites = []
+            sites = {str(row["code"]): row for row in self._account_sites if row.get("url")}
+            if sites:
+                fields[vol.Required("site")] = vol.In({
+                    key: f"{row.get('location', '')} {row['name']}".strip()
+                    for key, row in sites.items()
+                })
+            else:
+                fields[vol.Required("server")] = cv.string
+            fields[vol.Required(CONF_USERNAME)] = cv.string
+        fields[vol.Required(CONF_PASSWORD)] = selector({"text": {"type": "password"}})
+        if user_input is not None:
+            if entry:
+                url = entry.data[CONF_V2_ACCOUNT_URL]
+                username = entry.data[CONF_V2_ACCOUNT_ID]
+            else:
+                url = sites[user_input["site"]]["url"] if sites else user_input["server"]
+                username = user_input[CONF_USERNAME].strip()
+            url = v2_account_base_url(url)
+            data = {
+                CONF_V2_ACCOUNT_URL: url, CONF_V2_ACCOUNT_ID: username,
+                CONF_V2_ACCOUNT_PASSWORD: user_input[CONF_PASSWORD].strip(),
+            }
+            try:
+                validate_session({"url": url, "access-token": "validation"})
+                data[CONF_SESSION] = await login_account(async_get_clientsession(self.hass), data)
+            except CloudError as exc:
+                errors["base"] = "account_auth_failed" if str(exc) == "auth_failed" else "cloud_" + str(exc)
+            else:
+                if entry:
+                    return self.async_update_reload_and_abort(entry, data_updates=data)
+                digest = hashlib.sha256(f"{url}|{username}".encode()).hexdigest()
+                await self.async_set_unique_id(f"v2account-{digest}")
+                self._abort_if_unique_id_configured()
+                title = data[CONF_SESSION].get("site_name") or "Smart Home 2.0"
+                return self.async_create_entry(title=title, data=data)
+        return self.async_show_form(step_id="cloud_account", data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_center_v1(
         self, 
@@ -320,8 +378,7 @@ class ConfigFlow(CloudRegistrationFlow, ConfigFlow, domain=DOMAIN):
         description_placeholders = {"err": "", "report": ""}
 
         if user_input is not None:
-            session = async_create_clientsession(self.hass)
-
+            session = async_get_clientsession(self.hass)
             response, error_message = await self._v2_server_login(user_input, session)
 
             if error_message:
@@ -586,7 +643,7 @@ class OptionsFlowHandler(OptionsFlow):
                     default=self.entry.options.get(
                         CONF_SCAN_INTERVAL, DEFAULT_POLL_INTERVAL
                     ),
-                ): cv.positive_int,
+                ): cv.positive_float,
             }
             # v1.4.16: 객실별 실내 온도 센서 (선택). suggested_value 를 써야
             # 사용자가 칸을 비웠을 때 매핑이 실제로 지워집니다.
@@ -621,12 +678,20 @@ class OptionsFlowHandler(OptionsFlow):
                     default=self.entry.options.get("packet_viewer", DEFAULT_PACKET_VIEWER)
                 ): cv.boolean,
             })
-        return vol.Schema({
+        fields = {
             vol.Required(
                 CONF_SCAN_INTERVAL,
                 default=self.entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
             ): cv.positive_int,
-        })
+        }
+        if CONF_UUID in self.entry.data or CONF_V2_ACCOUNT_ID in self.entry.data:
+            fields[vol.Required(
+                CONF_CAR_POLL, default=self.entry.options.get(CONF_CAR_POLL, DEFAULT_CAR_POLL)
+            )] = selector({"select": {
+                "options": list(CAR_POLL_MODES), "translation_key": CONF_CAR_POLL,
+                "mode": "dropdown",
+            }})
+        return vol.Schema(fields)
 
     def _iparkapp_thermostats(self) -> dict[int, str]:
         """방 번호별 온도조절기 이름: Room number to thermostat name.

@@ -50,6 +50,9 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.calls[1][0:2], ("POST", "https://site.example/v2/api/onepass/doors/a%2Fb/apply"))
         self.assertEqual(session.calls[1][2]["json"], {"appname": "스마트홈2.0", "alias": "HA"})
         self.assertEqual(session.calls[1][2]["headers"]["access-token"], "secret")
+        for method, _, options in session.calls:
+            with self.subTest(method=method):
+                self.assertEqual(options["headers"].get("User-Agent"), cloud.V2_USER_AGENT)
 
     async def test_door_invalid_inputs_and_responses(self):
         auth = {"url": "https://site.example", "access-token": "t"}
@@ -79,7 +82,7 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(cloud.onepass_support({"additional": '[{"category":"onepass"}]'}), True)
 
     async def test_registration_verify_login_wire_format(self):
-        session = Session(Response({"transaction": "tx"}), Response({"result": "ok"}),
+        session = Session(Response({"transaction": "tx"}), Response(True),
                           Response({"url": "https://site.example", "access-token": "token"}))
         api = cloud.CloudAPI(session, "device")
         self.assertEqual(await api.register("site", "101", "1203", "HA"), "tx")

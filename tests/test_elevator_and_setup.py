@@ -90,6 +90,9 @@ for _name in ("bst.const", "bst.controller", "bst.iparkapp", "bst.iparkapp_const
     _fake(_name)
 sys.modules["bst.controller"].BestinController = type("BestinController", (), {})
 sys.modules["bst.const"].LOGGER = logging.getLogger("test")
+sys.modules["bst.const"].CAR_POLL_OFF = "off"
+sys.modules["bst.const"].DEFAULT_CAR_POLL = "off"
+sys.modules["bst.const"].CAR_POLL_MODES = ("off", "regular", "fast")
 
 
 class BestinIparkAppError(Exception):

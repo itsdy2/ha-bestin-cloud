@@ -7,10 +7,12 @@ from homeassistant.const import Platform
 
 DOMAIN = "bestin"
 NAME = "BESTIN"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 PLATFORMS: list[Platform] = [
     Platform.BUTTON,
+    Platform.EVENT,
+    Platform.ALARM_CONTROL_PANEL,
     Platform.BINARY_SENSOR,
     Platform.CLIMATE,
     Platform.FAN,
@@ -34,6 +36,56 @@ DEFAULT_SCAN_INTERVAL = 30
 
 SMART_HOME_1 = "Smart Home 1.0"
 SMART_HOME_2 = "Smart Home 2.0"
+
+# Renew account tokens before the 60-minute expiry.
+V2_ACCOUNT_TOKEN_PATH = "/v2/api/token"
+V2_ACCOUNT_REFRESH_MINUTES = 50
+CONF_V2_ACCOUNT_URL = "v2_account_url"
+CONF_V2_ACCOUNT_ID = "v2_account_id"
+CONF_V2_ACCOUNT_PASSWORD = "v2_account_password"
+# 차량 입출차 기록 (공식 앱의 입출차 조회). 최신 기록부터 와요. car_mode 는 앱의
+# 표와 같아요: 1 입차, 2 출차, 3 주차.
+# Car entry records (the official app's car history), newest first. car_mode
+# follows the app's table: 1 entered, 2 exited, 3 parked.
+V2_CARS_PATH = "/v2/api/cars"
+V2_CAR_EVENTS: dict[str, str] = {"1": "entered", "2": "exited", "3": "parked"}
+# 기록마다 내는 버스 이벤트. 로그북은 이것으로 차량 번호와 서버 시각을 보여 줘요.
+# The bus event per record; the logbook uses it to show the plate and server time.
+EVENT_BESTIN_CAR = "bestin_car"
+# 옵션: 끄기 (기본), 정기 조회와 함께, 2분마다 (자동화용).
+# Option: off (default), with the regular update, every 2 minutes (automations).
+CONF_CAR_POLL = "car_poll"
+CAR_POLL_OFF = "off"
+CAR_POLL_REGULAR = "regular"
+CAR_POLL_FAST = "fast"
+CAR_POLL_MODES: tuple[str, ...] = (CAR_POLL_OFF, CAR_POLL_REGULAR, CAR_POLL_FAST)
+DEFAULT_CAR_POLL = CAR_POLL_OFF
+CAR_FAST_POLL_SECONDS = 120
+# 한 번에 읽는 기록 수. 2분마다면 적게, 정기 조회면 그 사이 기록을 다 받게.
+# Records per read: few every 2 minutes, enough to cover a regular interval.
+CAR_FAST_LIMIT = 5
+CAR_REGULAR_LIMIT = 20
+
+# 에너지 사용량 (공식 앱의 에너지 화면). 이번 달 행 하나만 읽어요. 번호는 앱의
+# 순서예요: 01 전기, 02 수도, 03 가스, 04 온수, 05 난방 (06 탄소는 안 써요).
+# refs/site 의 site_energy 가 단지에서 쓰는 개수예요 (앱처럼 앞에서부터).
+# Energy usage (the official app's energy screen); only the newest month
+# is read. Numbers follow the app: 01 electricity, 02 water, 03 gas,
+# 04 hot water, 05 heating (06, carbon, is not used). refs/site
+# "site_energy" is how many the complex has, counted from the front as
+# the app does.
+V2_ENERGY_PATH = "/v2/api/meter/monthly/energies?skip=0&limit=1"
+V2_ENERGY_KINDS: tuple[str, ...] = ("elec", "water", "gas", "hwater", "heat")
+# 같은 평형 평균은 서버가 정수로만 줘요 (단지 평균은 소수 셋째 자리까지).
+# 값이 작은 수도·가스·온수·난방은 단지 평균을 쓰고 전기만 같은 평형 평균이에요.
+# The server sends the same-size average as whole numbers only (the complex
+# average has three decimals). Water, gas, hot water and heating are small, so
+# they use the complex average; only electricity shows same-size homes.
+
+V2_ENERGY_COMPLEX_AVG_KINDS: frozenset[str] = frozenset({"water", "gas", "hwater", "heat"})
+
+READ_BACKOFF_THRESHOLD = 5
+READ_BACKOFF_SECONDS = 3600
 
 SPEED_INT_LOW = 1
 SPEED_INT_MEDIUM = 2
@@ -66,7 +118,11 @@ MAIN_DEVICES: list[str] = [
     "mode",
 ]
 
+NEW_ALARM = "alarm_control_panels"
+NEW_EVENT = "events"
 PLATFORM_SIGNAL_MAP = {
+    Platform.EVENT.value: NEW_EVENT,
+    Platform.ALARM_CONTROL_PANEL.value: NEW_ALARM,
     Platform.BINARY_SENSOR.value: NEW_BINARY_SENSOR,
     Platform.CLIMATE.value: NEW_CLIMATE,
     Platform.FAN.value: NEW_FAN,
@@ -89,6 +145,7 @@ DEVICE_PLATFORM_MAP = {
     "outlet:standbycut": Platform.SWITCH.value,
     "outlet:powercons": Platform.SENSOR.value,
     "energy": Platform.SENSOR.value,
+    "car": Platform.EVENT.value,
     "doorlock": Platform.SWITCH.value,
     "elevator": Platform.SWITCH.value,
     "elevator:direction": Platform.SENSOR.value,
@@ -140,6 +197,7 @@ FRIENDLY_TYPE_NAMES: dict[str, str] = {
     "mode": "Away Mode",
     "doorlock": "Door Lock",
     "energy": "Energy",
+    "car": "Car",
     "elevator": "Elevator",
 }
 
