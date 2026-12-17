@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bestin Cloud",
+        "description": "Log in with your login ID + password (the app AES key and IV are built in; fill the override fields only if the app changes them), or use an existing numeric member number + refresh token. Saving connects to the cloud. Leave IDs blank to discover lights and heating automatically. A single ventilation unit is discovered automatically. Confirmed devices will support controls. Omit the topic for polling only.",
+        "data": {
+          "login_id": "Login ID (ID/PW login)",
+          "password": "Password (ID/PW login)",
+          "aes_key": "App AES key override, 16 bytes UTF-8 (optional)",
+          "aes_iv": "App AES IV override, 16 bytes UTF-8 (optional)",
+          "member": "Member number (token login)",
+          "refresh": "Refresh token (token login)",
+          "session": "Current session token",
+          "division": "Service division",
+          "push": "Push token",
+          "device_info": "Device info (JSON object)",
+          "light_id": "Light group number (optional, blank for all)",
+          "heat_id": "Heating feature number (optional, 1 or blank)",
+          "mqtt_topic": "Exact MQTT topic for your home"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Bestin Cloud",
+        "description": "Re-enter the password (login ID and any overridden key/IV are reused), or the existing member number with a new refresh token, for the same account.",
+        "data": {
+          "login_id": "Login ID (ID/PW login)",
+          "password": "Password (ID/PW login)",
+          "aes_key": "App AES key override, 16 bytes UTF-8 (optional)",
+          "aes_iv": "App AES IV override, 16 bytes UTF-8 (optional)",
+          "member": "Member number (token login)",
+          "refresh": "Refresh token (token login)",
+          "session": "Current session token",
+          "division": "Service division",
+          "push": "Push token",
+          "device_info": "Device info (JSON object)"
+        }
+      }
+    },
+    "error": {
+      "invalid_input": "Check required fields, device info, feature IDs and topic.",
+      "invalid_auth": "Login failed. Check the login ID, password and AES key/IV.",
+      "cannot_connect": "Could not reach the service. Try again."
+    },
+    "abort": {
+      "wrong_account": "Account mismatch.",
+      "single_instance_allowed": "Only one account is supported.",
+      "reauth_successful": "Session updated."
+    }
+  },
+  "entity": {
+    "select": {
+      "elevator": {
+        "name": "Bestin Elevator Call",
+        "state": {
+          "idle": "Idle",
+          "up": "Up",
+          "down": "Down"
+        }
+      }
+    },
+    "sensor": {
+      "monthly_electricity": {
+        "name": "Bestin monthly electricity use"
+      },
+      "monthly_water": {
+        "name": "Bestin monthly water use"
+      },
+      "monthly_gas": {
+        "name": "Bestin monthly gas use"
+      },
+      "monthly_hot_water": {
+        "name": "Bestin monthly hot water use"
+      },
+      "monthly_heating": {
+        "name": "Bestin monthly heating use"
+      },
+      "monthly_carbon": {
+        "name": "Bestin monthly carbon emissions"
+      }
+    }
+  }
+}

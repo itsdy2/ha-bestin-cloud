@@ -1,0 +1,13 @@
+{
+  "domain": "bestin_cloud",
+  "name": "Bestin Cloud",
+  "codeowners": ["@ACOPS1206"],
+  "config_flow": true,
+  "documentation": "https://github.com/ACOPS1206/ha-bestin-cloud",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/ACOPS1206/ha-bestin-cloud/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

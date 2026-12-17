@@ -453,6 +453,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         ]
         await asyncio.gather(*(gateway.refresh_dashboard_status() for gateway in gateways))
 
+    async def room_off(call: ServiceCall):
+        from homeassistant.exceptions import HomeAssistantError
+        from .center import BestinCenterAPI
+        hub = hass.data.get(DOMAIN, {}).get(call.data.get("config_entry_id"))
+        room = call.data.get("room")
+        if not isinstance(hub, BestinHub) or not isinstance(hub.api, BestinCenterAPI):
+            raise HomeAssistantError("Choose a loaded BESTIN cloud entry")
+        if type(room) not in (int, float) or not 1 <= room <= 100 or int(room) != room:
+            raise HomeAssistantError("Select a valid BESTIN room number")
+        await hub.api.turn_off_room_lights(call.data.get("feature"), int(room))
+
+    hass.services.async_register(DOMAIN, "turn_off_room_lights", room_off)
     hass.services.async_register(DOMAIN, "refresh_dashboard_status", refresh_status)
     return True
 
@@ -543,6 +555,9 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _register_hub_device(hass, entry, hub)
         LOGGER.info("Start center initialization.")
         await hub.async_initialize_center()
+        if entry.options.get("status_mqtt_topic"):
+            from .cloud_push import setup_push
+            await setup_push(hass, entry, hub.api)
 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hub.shutdown)

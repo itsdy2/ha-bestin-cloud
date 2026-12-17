@@ -2,7 +2,8 @@
   "domain": "bestin",
   "name": "BESTIN IPARK Cloud",
   "after_dependencies": [
-    "http"
+    "http",
+    "mqtt"
   ],
   "categories": [
     "hubs_protocols",
@@ -21,5 +22,5 @@
     "aiofiles",
     "xmltodict"
   ],
-  "version": "1.6.0"
+  "version": "1.7.0"
 }

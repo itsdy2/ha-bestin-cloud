@@ -1,3 +1,30 @@
 refresh_dashboard_status:
   name: Refresh dashboard status
   description: Refreshes cloud lighting, heating, and ventilation when a recent request has not already refreshed them.
+turn_off_room_lights:
+  name: Turn off room lights
+  description: Switch off a discovered room group in one request. Living room uses room 1.
+  fields:
+    config_entry_id:
+      name: BESTIN integration
+      required: true
+      selector:
+        config_entry:
+          integration: bestin
+    feature:
+      name: Light group
+      required: true
+      selector:
+        select:
+          options:
+            - light
+            - livinglight
+    room:
+      name: Room number
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: box

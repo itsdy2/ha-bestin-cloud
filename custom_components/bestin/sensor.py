@@ -220,6 +220,9 @@ async def async_setup_entry(
     """Setup sensor platform."""
     hub: BestinHub = BestinHub.get_hub(hass, entry)
     hub.entity_groups[DOMAIN_SENSOR] = set()
+    if getattr(hub.api, "version", None) == "Smart Home 2.0" and hasattr(hub.api, "health"):
+        from .health_sensor import HealthSensor
+        async_add_entities([HealthSensor(hub, k) for k in ("cloud_status", "last_success")])
 
     @callback
     def async_add_sensor(devices=None):

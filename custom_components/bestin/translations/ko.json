@@ -155,10 +155,12 @@
                     "room_temp_sensor_4": "4번 방 온도 센서 / Room 4 temperature sensor",
                     "room_temp_sensor_5": "5번 방 온도 센서 / Room 5 temperature sensor",
                     "room_temp_sensor_6": "6번 방 온도 센서 / Room 6 temperature sensor",
-                    "car_poll": "차량 입출차 / Car entries"
+                    "car_poll": "차량 입출차 / Car entries",
+                    "status_mqtt_topic": "상태 변경 MQTT 토픽 (선택)"
                 },
                 "data_description": {
-                    "car_poll": "단지 주차장에 차량이 들어오거나 나갈 때 차량 번호와 함께 이벤트를 보내요. 자동화에 쓰려면 '2분마다'를 고르세요. 정기 조회와 함께 사용하면 이벤트가 스캔 간격만큼 늦게 올 수 있어요. / Fires an event with the plate when a car enters or leaves the complex's car park. Pick every 2 minutes if an automation uses it; with the regular update, events can arrive up to one scan interval late."
+                    "car_poll": "단지 주차장에 차량이 들어오거나 나갈 때 차량 번호와 함께 이벤트를 보내요. 자동화에 쓰려면 '2분마다'를 고르세요. 정기 조회와 함께 사용하면 이벤트가 스캔 간격만큼 늦게 올 수 있어요. / Fires an event with the plate when a car enters or leaves the complex's car park. Pick every 2 minutes if an automation uses it; with the regular update, events can arrive up to one scan interval late.",
+                    "status_mqtt_topic": "HA MQTT에 연결된 단일 토픽입니다. 알림을 받으면 상태만 조회합니다. 비워두면 꺼집니다."
                 }
             },
             "report": {
@@ -184,6 +186,19 @@
             "elevator_down": {
                 "name": "엘리베이터 하향 호출"
             }
+        },
+        "sensor": {
+            "cloud_status": {
+                "name": "클라우드 전체 조회 상태",
+                "state": {
+                    "pending": "대기",
+                    "ok": "정상",
+                    "failed": "일부 또는 전체 실패"
+                }
+            },
+            "last_success": {
+                "name": "마지막 전체 조회 성공"
+            }
         }
     },
     "exceptions": {
@@ -198,6 +213,9 @@
         },
         "away_arm_failed": {
             "message": "외출방범을 설정하지 못했어요. 명령을 보냈는데도 여전히 해제 상태로 나와요. 단지 서버가 명령을 적용하지 못한 것 같으니, 잠시 뒤에 다시 시도해 주세요."
+        },
+        "duplicate_action": {
+            "message": "처리 중이거나 직전 요청 후 10초가 지나지 않았습니다."
         }
     },
     "selector": {

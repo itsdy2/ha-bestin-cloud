@@ -16,3 +16,14 @@ jobs:
       - run: pip install -r requirements-test.txt
       - run: python scripts/test_offline.py
       - run: python -m compileall -q custom_components/bestin
+  ha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: pip install homeassistant==2026.12.2 pytest pytest-asyncio pyserial-asyncio-fast aiofiles xmltodict
+      - run: python -m pytest tests/ha_cloud_integration.py -q --asyncio-mode=auto
+      - run: python -m pytest -q
+        working-directory: companion/v3

@@ -7,7 +7,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "bestin"
 NAME = "BESTIN"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 PLATFORMS: list[Platform] = [
     Platform.BUTTON,
@@ -136,6 +136,8 @@ DEVICE_PLATFORM_MAP = {
     "thermostat": Platform.CLIMATE.value,
     "fan": Platform.FAN.value,
     "ventil": Platform.FAN.value,
+    "dimlight": Platform.LIGHT.value,
+    "dimlivinglight": Platform.LIGHT.value,
     "light": Platform.LIGHT.value,
     "light:dcvalue": Platform.SENSOR.value,
     "smartlight": Platform.LIGHT.value,
@@ -185,6 +187,8 @@ IPARKAPP_PLATFORM_MAP = {
 # this map is consulted only for what HA shows on screen.
 FRIENDLY_TYPE_NAMES: dict[str, str] = {
     "livinglight": "Light",
+    "dimlight": "Dimmable light",
+    "dimlivinglight": "Dimmable living room light",
     "light": "Light",
     "smartlight": "Light",
     "electric": "Outlet",

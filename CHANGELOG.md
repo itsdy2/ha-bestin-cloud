@@ -1,5 +1,12 @@
 # Changes
 
+## 1.7.0 — 2026-12-18
+
+- Set parent links at DeviceInfo construction and keep legacy compatibility.
+- Guard elevator and lobby actions, report cloud health, and add optional MQTT refresh.
+- Support advertised dimming groups and verified room lights off.
+- Package the MIT-licensed ACOPS1206 Bestin Cloud companion separately for Smart Home 3.0.
+
 ## 1.6.0 — 2026-12-18
 
 - Add optional Smart Home 2.0 account sign-in and password renewal.

@@ -155,10 +155,12 @@
                     "room_temp_sensor_4": "Room 4 temperature sensor",
                     "room_temp_sensor_5": "Room 5 temperature sensor",
                     "room_temp_sensor_6": "Room 6 temperature sensor",
-                    "car_poll": "Car entries"
+                    "car_poll": "Car entries",
+                    "status_mqtt_topic": "MQTT status topic (optional)"
                 },
                 "data_description": {
-                    "car_poll": "Fires an event with the plate when a car enters or leaves the complex's car park. Pick every 2 minutes if an automation uses it; with the regular update, events can arrive up to one scan interval late."
+                    "car_poll": "Fires an event with the plate when a car enters or leaves the complex's car park. Pick every 2 minutes if an automation uses it; with the regular update, events can arrive up to one scan interval late.",
+                    "status_mqtt_topic": "Exact topic on the HA MQTT broker. Notifications trigger reads only. Leave blank to disable."
                 }
             },
             "report": {
@@ -184,6 +186,19 @@
             "elevator_down": {
                 "name": "Call elevator down"
             }
+        },
+        "sensor": {
+            "cloud_status": {
+                "name": "Cloud status poll",
+                "state": {
+                    "pending": "Pending",
+                    "ok": "OK",
+                    "failed": "Partial or full failure"
+                }
+            },
+            "last_success": {
+                "name": "Last successful full poll"
+            }
         }
     },
     "exceptions": {
@@ -198,6 +213,9 @@
         },
         "away_arm_failed": {
             "message": "Couldn't set away mode: it still reads off after the command, so the complex server may not have applied it. Try again in a moment."
+        },
+        "duplicate_action": {
+            "message": "An action is in progress or finished less than 10 seconds ago."
         }
     },
     "selector": {

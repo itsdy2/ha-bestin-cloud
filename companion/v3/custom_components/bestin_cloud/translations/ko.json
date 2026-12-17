@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "베스틴 클라우드",
+        "description": "로그인 아이디+비밀번호로 로그인하세요(앱 AES 키·IV는 기본 내장, 앱이 값을 바꾼 경우에만 재정의 칸 입력). 또는 기존 숫자 회원 번호+갱신 토큰을 입력하세요. 저장하면 클라우드에 연결합니다. 기능 ID가 비어 있으면 일반 조명과 난방을 자동 탐색합니다. 일반 환기 한 대는 자동 탐색합니다. 상세 조회로 확인된 기기는 제어할 수 있습니다. 토픽이 없으면 주기적으로 조회합니다.",
+        "data": {
+          "login_id": "로그인 아이디(ID/PW 로그인)",
+          "password": "비밀번호(ID/PW 로그인)",
+          "aes_key": "앱 AES 키 재정의 16바이트(UTF-8)(선택)",
+          "aes_iv": "앱 AES IV 재정의 16바이트(UTF-8)(선택)",
+          "member": "회원 번호(토큰 로그인)",
+          "refresh": "갱신 토큰(토큰 로그인)",
+          "session": "현재 세션 토큰",
+          "division": "서비스 구분 코드",
+          "push": "푸시 토큰",
+          "device_info": "기기 정보(JSON 객체)",
+          "light_id": "조명 그룹 번호 (선택, 비우면 전체 탐색)",
+          "heat_id": "난방 기능 번호 (선택, 1 또는 공란)",
+          "mqtt_topic": "본인 세대의 MQTT 토픽"
+        }
+      },
+      "reauth_confirm": {
+        "title": "베스틴 클라우드",
+        "description": "동일 계정의 비밀번호를 다시 입력하세요(로그인 아이디·재정의 키/IV는 재사용). 또는 기존 회원 번호와 새 갱신 토큰을 입력하세요.",
+        "data": {
+          "login_id": "로그인 아이디(ID/PW 로그인)",
+          "password": "비밀번호(ID/PW 로그인)",
+          "aes_key": "앱 AES 키 재정의 16바이트(UTF-8)(선택)",
+          "aes_iv": "앱 AES IV 재정의 16바이트(UTF-8)(선택)",
+          "member": "회원 번호(토큰 로그인)",
+          "refresh": "갱신 토큰(토큰 로그인)",
+          "session": "현재 세션 토큰",
+          "division": "서비스 구분 코드",
+          "push": "푸시 토큰",
+          "device_info": "기기 정보(JSON 객체)"
+        }
+      }
+    },
+    "error": {
+      "invalid_input": "필수 값, 기기 정보, 기능 ID와 토픽을 확인하세요.",
+      "invalid_auth": "로그인에 실패했습니다. 로그인 아이디·비밀번호·AES 키/IV를 확인하세요.",
+      "cannot_connect": "서버에 연결할 수 없습니다. 다시 시도하세요."
+    },
+    "abort": {
+      "wrong_account": "기존 계정과 다릅니다.",
+      "single_instance_allowed": "한 계정만 등록할 수 있습니다.",
+      "reauth_successful": "세션을 변경했습니다."
+    }
+  },
+  "entity": {
+    "select": {
+      "elevator": {
+        "name": "베스틴 엘리베이터 호출",
+        "state": {
+          "idle": "대기",
+          "up": "상행",
+          "down": "하행"
+        }
+      }
+    },
+    "sensor": {
+      "monthly_electricity": {
+        "name": "베스틴 이번 달 전기 사용량"
+      },
+      "monthly_water": {
+        "name": "베스틴 이번 달 수도 사용량"
+      },
+      "monthly_gas": {
+        "name": "베스틴 이번 달 가스 사용량"
+      },
+      "monthly_hot_water": {
+        "name": "베스틴 이번 달 온수 사용량"
+      },
+      "monthly_heating": {
+        "name": "베스틴 이번 달 난방 사용량"
+      },
+      "monthly_carbon": {
+        "name": "베스틴 이번 달 탄소 배출량"
+      }
+    }
+  }
+}

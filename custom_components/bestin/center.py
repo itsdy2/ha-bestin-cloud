@@ -53,6 +53,7 @@ from .const import (
 
 
 from .cloud_runtime import CloudRuntime
+from .cloud_health import CloudHealth
 from .household import HouseholdStatus
 from .const import CONF_V2_ACCOUNT_ID, V2_ACCOUNT_REFRESH_MINUTES, ENERGY_FRIENDLY_LABELS
 from homeassistant.exceptions import HomeAssistantError
@@ -135,10 +136,12 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
     async def request_open_door(self, door_id):
         if not any(door["id"] == door_id for door in self.lobby_doors):
             raise CloudError("invalid_response")
-        await CloudAPI(self.session).open_door(self.entry.data[CONF_SESSION], door_id)
+        with self.health.guard(("door", door_id)):
+            await CloudAPI(self.session).open_door(self.entry.data[CONF_SESSION], door_id)
 
     async def request_user_elevator(self, direction):
-        await CloudAPI(self.session).call_elevator(self.entry.data[CONF_SESSION], direction)
+        with self.health.guard("elevator"):
+            await CloudAPI(self.session).call_elevator(self.entry.data[CONF_SESSION], direction)
 
     async def elevator_call_request(self):
         """Send elevator call request."""
@@ -259,6 +262,7 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
         """진단과 문제 신고용 상태 / State for diagnostics and problem reports."""
         return {
             "kind": "center",
+            "cloud_health": self.health.snapshot() if hasattr(self, "health") else {},
             "version": getattr(self, "version", None),
             "features": [
                 {"name": f.get("name"), "quantity": f.get("quantity"),
@@ -276,6 +280,12 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
             "devices": len(getattr(self, "devices", {}) or {}),
         }
 
+    async def turn_off_room_lights(self, feature, room):
+        """Only allow a room that returned a normal light status this session."""
+        if feature not in ("light", "livinglight") or (feature, room) not in self.light_rooms:
+            raise HomeAssistantError("No matching BESTIN lighting group has been discovered")
+        await self.request_feature_command(feature, room, "all", "off")
+
     async def request_feature_command(
         self, device_type: str, room_id: int, unit: str, value: dict | str
     ):
@@ -285,6 +295,8 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
         data = {"unit": unit, "state": value}
         if device_type == "ventil":
             data = {"unit": self.ventil_units.get(room_id, "ventil"), "state": value, "mode": ""}
+        elif device_type in ("dimming_light", "dimming_livinglight"):
+            data = {"unit": unit, **value, "mode": ""}
         elif device_type == "smartlight":
             data.update({"unit": unit[-1], **value})
         elif device_type == "thermostat" and self.thermostat_division:
@@ -317,10 +329,16 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
                 f"BESTIN {device_type} command could not be confirmed ({type(exc).__name__})"
             ) from None
         if not accepted:
+            self.health.failure("command_rejected")
             raise HomeAssistantError(f"BESTIN rejected the {device_type} command")
 
         expected = value.get(ATTR_STATE) if isinstance(value, dict) else value
-        if device_type in {"light", "livinglight", "smartlight"} and expected in ("on", "off"):
+        if unit == "all" and device_type in ("light", "livinglight"):
+            await asyncio.sleep(0.3)
+            states = await self.fetch_feature_status(device_type, room_id)
+            if not states or any(state != "off" for state in states.values()):
+                raise HomeAssistantError("BESTIN could not confirm all lights off")
+        elif device_type in {"light", "livinglight", "smartlight"} and expected in ("on", "off"):
             await self._confirm_light_status(device_type, room_id, unit[-1], expected)
         elif device_type == "mode":
             await asyncio.sleep(2.5)
@@ -369,7 +387,8 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
 
             if response.status == 200 and result_status == "ok":
                 LOGGER.debug("Fetched %s status for room %s", feature_name, room_id)
-                if feature_name == "smartlight":
+                is_dim = feature_name in ("dimming_light", "dimming_livinglight")
+                if (feature_name == "smartlight" or is_dim) and "map" in resp:
                     units = [
                         unit for map in resp["map"]
                         if map["units"] is not None
@@ -380,8 +399,31 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
 
                 states = {}
                 for unit in units:
+                    if is_dim:
+                        key = "dimlivinglight" if feature_name == "dimming_livinglight" else "dimlight"
+                        wire_unit = str(unit["unit"])
+                        pos = wire_unit.removeprefix("switch").removeprefix("light")
+                        if not pos.isdecimal() or unit.get("state") not in ("on", "off"):
+                            continue
+                        level = unit.get("dimming")
+                        value = int(level) if str(level).isdecimal() else None
+                        if value is not None and not 0 <= value <= 100:
+                            continue
+                        ref = (key, room_id, int(pos))
+                        previous = self.dimming_units.get(ref)
+                        scale = 100 if (value or 0) > 10 else (previous[2] if previous else 10)
+                        if str(unit.get("dimming_max")) in ("10", "100"):
+                            scale = int(unit["dimming_max"])
+                            if value is not None and value > scale:
+                                continue
+                        self.dimming_units[ref] = (feature_name, wire_unit, scale)
+                        state = {ATTR_STATE: unit["state"] == "on", ColorMode.BRIGHTNESS: value,
+                                 ColorMode.COLOR_TEMP: None, "dimming_max": scale}
+                        self.set_device(key, room_id, str(int(pos)), state)
+                        states[pos] = state
+                        continue
                     if feature_name == "smartlight":
-                        unit_last = unit["unit"]
+                        unit_last = str(unit["unit"])
                         unit_state = {
                             ATTR_STATE: unit["state"] == "on",
                             ColorMode.BRIGHTNESS: int(unit["dimming"]) if unit["dimming"] != "null" else None,
@@ -406,16 +448,21 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
                     if hasattr(self, name := f"_parse_{feature_name}_status"):
                         getattr(self, name)(room_id, unit_last, unit_state)
                     states[str(unit_last)] = unit_state
+                if states and feature_name in ("light", "livinglight"):
+                    self.light_rooms.add((feature_name, room_id))
                 return states
             else:
+                self.health.failure("status_rejected")
                 LOGGER.warning("BESTIN refused the %s status read", feature_name)
 
     async def process_features(self, features: list[dict]):
+        results_ok = []
         for feature in features:
             if not isinstance(feature, dict) or not isinstance(feature.get("name"), str):
                 continue
             name = feature["name"]
             if name not in {"light", "livinglight", "smartlight", "gas", "doorlock",
+                            "dimming_light", "dimming_livinglight",
                             "electric", "thermostat", "temper", "ventil", "mode"}:
                 continue
             try:
@@ -438,13 +485,15 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
                 for room in range(1, self.thermostat_division + 1):
                     results.append(await self.fetch_feature_status(name, 1, f"room{room}"))
             else:
-                if name in ("livinglight", "thermostat"):
+                if name in ("livinglight", "dimming_livinglight", "thermostat"):
                     quantity = 1
                 results = await asyncio.gather(*(
                     self.fetch_feature_status(name, room) for room in range(1, quantity + 1)
                 ))
+            results_ok.extend(bool(result) for result in results)
             if self._dashboard_reads is not None and results and all(results):
                 self._dashboard_reads.add(name)
+        return bool(results_ok) and all(results_ok)
 
     async def fetch_feature_list(self):
         try:
@@ -453,7 +502,7 @@ class CenterAPIv2(CloudRuntime, HouseholdStatus):
                 LOGGER.warning("Unable to retrieve the BESTIN feature list")
                 return
             self.features_list = resp["features"]
-            await self.process_features(self.features_list)
+            return await self.process_features(self.features_list)
         except Exception as exc:
             LOGGER.warning("Unable to load BESTIN features: %s", type(exc).__name__)
 
@@ -480,7 +529,10 @@ class BestinCenterAPI(CenterAPIv2):
         self.add_device_callback = add_device_callback
 
         connector = aiohttp.TCPConnector()
-        self.session = aiohttp.ClientSession(connector=connector)
+        self.health = CloudHealth()
+        self.session = aiohttp.ClientSession(
+            connector=connector, trace_configs=[self.health.trace_config()]
+        )
 
         self.tasks: list[Callable[[], None]] = []
         self.devices: dict[str, DeviceProfile] = {}
@@ -489,6 +541,8 @@ class BestinCenterAPI(CenterAPIv2):
         self._init_household()
         self.last_sess_refresh = datetime.now()
         self.ventil_units = {}
+        self.dimming_units = {}
+        self.light_rooms = set()
         self.thermostat_division = 0
         self.thermostat_step = None
 
@@ -598,12 +652,23 @@ class BestinCenterAPI(CenterAPIv2):
                     if kwargs else f"{device_type}{'' if pos_id is None else pos_id}"
                 await self.request_home_device(device_type, room_id, unit_id, value)
         else:
+            if device_type in ("dimlight", "dimlivinglight"):
+                binding = self.dimming_units.get((device_type, room_id, pos_id))
+                if not binding or not isinstance(value, dict):
+                    raise HomeAssistantError("BESTIN dimming channel has not been discovered")
+                feature, wire_unit, _ = binding
+                await self.request_feature_command(feature, room_id, wire_unit, value)
+                return
             if device_type == "mode":
                 if kwargs and kwargs.get("arm") == "away":
                     await self.set_away_mode(room_id)
                 return
             if device_type == "elevator":
-                await self.elevator_call_request()
+                try:
+                    with self.health.guard("elevator"):
+                        await self.elevator_call_request()
+                except CloudError as exc:
+                    raise HomeAssistantError("BESTIN elevator call already requested") from exc
             else:
                 unit_id = (
                     f"{sub_type}{room_id if pos_id is None else pos_id}"

@@ -10,7 +10,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from .const import CONF_SESSION, LOGGER
 
 DASHBOARD_FEATURES = frozenset({
-    "light", "livinglight", "smartlight", "thermostat", "temper", "ventil"
+    "light", "livinglight", "smartlight", "dimming_light", "dimming_livinglight", "thermostat", "temper", "ventil"
 })
 
 
@@ -30,7 +30,7 @@ class CloudRuntime:
         if self.version[11:12] == "2" and self.features_list:
             await self._refresh_v2_status(dashboard=True)
 
-    async def _refresh_v2_status(self, *, dashboard=False, scheduled=False):
+    async def _refresh_v2_status(self, *, dashboard=False, scheduled=False, push=False):
         if self._stopping:
             return
         if dashboard:
@@ -61,11 +61,12 @@ class CloudRuntime:
                     return
                 if self.features_list:
                     features = [f for f in self.features_list if not completed or f["name"] not in completed]
-                    if features:
-                        await self.process_features(features)
+                    ok = await self.process_features(features) if features else bool(completed)
                 else:
-                    await self.fetch_feature_list()
-                await self.read_household_status()
+                    ok = await self.fetch_feature_list()
+                self.health.record_poll(bool(ok))
+                if not push:
+                    await self.read_household_status()
         finally:
             if not dashboard:
                 self._full_pending = False

@@ -43,7 +43,9 @@ class LobbyDoorButton(ButtonEntity):
         try:
             await self.hub.api.request_open_door(self.door_id)
         except CloudError as exc:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cloud_door_failed") from exc
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key=(
+                "duplicate_action" if str(exc) == "duplicate_action" else "cloud_door_failed"
+            )) from exc
 
 
 class ElevatorButton(ButtonEntity):
@@ -69,4 +71,6 @@ class ElevatorButton(ButtonEntity):
         try:
             await self.hub.api.request_user_elevator(self.direction)
         except CloudError as exc:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cloud_call_failed") from exc
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key=(
+                "duplicate_action" if str(exc) == "duplicate_action" else "cloud_call_failed"
+            )) from exc

@@ -685,6 +685,15 @@ class OptionsFlowHandler(OptionsFlow):
             ): cv.positive_int,
         }
         if CONF_UUID in self.entry.data or CONF_V2_ACCOUNT_ID in self.entry.data:
+            from .cloud_push import valid_topic
+            def validate_topic(value):
+                if value and not valid_topic(value):
+                    raise vol.Invalid("Expected a single MQTT topic")
+                return value
+
+            fields[vol.Optional("status_mqtt_topic", description={
+                "suggested_value": self.entry.options.get("status_mqtt_topic", "")
+            })] = vol.All(str, validate_topic)
             fields[vol.Required(
                 CONF_CAR_POLL, default=self.entry.options.get(CONF_CAR_POLL, DEFAULT_CAR_POLL)
             )] = selector({"select": {

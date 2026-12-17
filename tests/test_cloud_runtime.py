@@ -93,7 +93,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         discover = extract_method("center.py", "CenterAPIv2", "discover_doors", scope)
         request = extract_method("center.py", "CenterAPIv2", "request_open_door", scope)
         session = Session(Response([{"id": 1, "lobby_name": "정문"}]), Response({"result": "ok"}))
-        owner = types.SimpleNamespace(session=session, lobby_doors=[], entry=types.SimpleNamespace(
+        from contextlib import nullcontext
+        owner = types.SimpleNamespace(session=session, lobby_doors=[],
+            health=types.SimpleNamespace(guard=lambda key: nullcontext()), entry=types.SimpleNamespace(
             data={"session": {"url": "https://site.example", "access-token": "old", "alias": "HA"}}))
         await discover(owner)
         self.assertEqual(owner.lobby_doors, [{"id": "1", "lobby_name": "정문"}])

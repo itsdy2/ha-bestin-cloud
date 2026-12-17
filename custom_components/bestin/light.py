@@ -71,6 +71,9 @@ class BestinLight(BestinDevice, LightEntity):
         self._color_temp_levels = list(range(3000, 5701, 300))
 
         self._version_exists = getattr(hub.api, CONF_VERSION, False)
+        if self._version_exists and isinstance(self._device_info.state, dict):
+            self._has_smartlight = True
+            self.state_parse(self._device_info.state)
 
     @property
     def color_mode(self) -> ColorMode:
@@ -97,10 +100,10 @@ class BestinLight(BestinDevice, LightEntity):
         brightness = state[ColorMode.BRIGHTNESS]
         color_temp = state[ColorMode.COLOR_TEMP]
 
-        if brightness:
+        if brightness is not None:
             self._color_mode = ColorMode.BRIGHTNESS
             self._supported_color_modes = {ColorMode.BRIGHTNESS}
-        if brightness and color_temp:
+        if brightness is not None and color_temp:
             self._color_mode = ColorMode.COLOR_TEMP
             self._supported_color_modes = {ColorMode.COLOR_TEMP}
         
@@ -112,6 +115,11 @@ class BestinLight(BestinDevice, LightEntity):
         reverse: bool = False
     ) -> int:
         """Convert the brightness value."""
+        if self._device_info.device_type in ("dimlight", "dimlivinglight"):
+            scale = self._device_info.state["dimming_max"]
+            if reverse:
+                return min(scale, max(1, round(brightness * scale / 255)))
+            return min(255, round(brightness * 255 / scale))
         brightness_step = (
             10 if self._device_info.device_type == "smartlight"
             else 1
@@ -158,13 +166,21 @@ class BestinLight(BestinDevice, LightEntity):
     @property
     def brightness(self) -> Optional[int]:
         """Return the current brightness."""
-        brightness_value = self._device_info.state[ColorMode.BRIGHTNESS]
+        if not isinstance(self._device_info.state, dict):
+            return None
+        brightness_value = self._device_info.state.get(ColorMode.BRIGHTNESS)
+        if brightness_value is None:
+            return None
         return self.convert_brightness(brightness_value)
     
     @property
     def color_temp_kelvin(self) -> Optional[int]:
         """The current color temperature in Kelvin."""
-        color_temp_value = self._device_info.state[ColorMode.COLOR_TEMP]
+        if not isinstance(self._device_info.state, dict):
+            return None
+        color_temp_value = self._device_info.state.get(ColorMode.COLOR_TEMP)
+        if color_temp_value is None:
+            return None
         return self.convert_color_temp(color_temp_value)
 
     @property
@@ -182,6 +198,9 @@ class BestinLight(BestinDevice, LightEntity):
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         color_temp = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
 
+        if brightness == 0 and self._device_info.device_type in ("dimlight", "dimlivinglight"):
+            await self.async_turn_off()
+            return
         command_kwargs = {}
         if brightness:
             brightness = self.convert_brightness(brightness, reverse=True)
