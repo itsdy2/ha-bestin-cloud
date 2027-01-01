@@ -1,9 +1,10 @@
 # Changes
 
-## 1.7.1 — 2027-01-01 · fix/verified-light-refresh
+## 1.7.1 — 2027-01-01
 
 - Added bestin.refresh_lights for explicit Smart Home 2.0 reads. Pass a list of light entity IDs in lights. Groups are resolved through the loaded hub and each room is read once. Missing units, failed reads and unsupported devices fail the action.
-- All 18 offline suites passed, including mocked cloud requests. Live deployment and device mapping remain unverified.
+- Adapted upstream zero-count recovery (dlxmax/ha-bestin-fork d171e0f) to recheck previously registered lighting groups during scheduled polls. Healthy groups retain their configuration.
+- Concurrent reads and repeated manual requests within 10 seconds fail explicitly to avoid duplicate cloud traffic.
 
 ## 1.7.0 — 2026-12-18
 

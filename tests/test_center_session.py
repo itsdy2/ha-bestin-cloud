@@ -393,9 +393,24 @@ async def test_cloud_v2_regressions():
         c.kwargs["url"].split("/features/")[1] for c in direct.session.get.call_args_list
     ), ["light/1/apply", "livinglight/1/apply"])
     direct.set_device.assert_any_call("livinglight", 1, "2", False)
+    check("duplicate tap fails explicitly", await direct.refresh_lights(ids), False)
+    check("duplicate tap adds no reads", direct.session.get.call_count, 2)
+    direct._next_light_read = 0
     check("missing switch fails", await direct.refresh_lights(["bestin_light_1_3"]), False)
     direct.session.get.side_effect = TimeoutError()
+    direct._next_light_read = 0
     check("cloud failure fails", await direct.refresh_lights(ids), False)
+    direct.features_list = [{"name": "light", "quantity": 0}, {"name": "livinglight", "quantity": 1}]
+    direct._missing_light_groups = MagicMock(return_value=True)
+    direct.get_cloud_json = AsyncMock(return_value={"result": "ok", "features": [{"name": "light", "quantity": 2}]})
+    direct.read_household_status = AsyncMock()
+    direct.fetch_feature_status = AsyncMock(return_value={"1": "on"})
+    await direct._refresh_v2_status(scheduled=True)
+    check("recover missing lights and preserve healthy groups", [c.args for c in direct.fetch_feature_status.await_args_list],
+          [("light", 1), ("light", 2), ("livinglight", 1)])
+    del direct._missing_light_groups
+    await direct._refresh_v2_status(scheduled=True)
+    check("healthy list adds no discovery requests", direct.get_cloud_json.await_count, 1)
     await direct.stop()
 
     api.session.put = MagicMock(return_value=response({"result":"ok"}))
