@@ -26,6 +26,36 @@ class CloudRuntime:
         self._dashboard_reads = None
         self._full_pending = False
 
+    async def refresh_lights(self, device_ids):
+        """Read each requested Smart Home 2.0 lighting group once, without using dashboard cache."""
+        import re
+
+        if self._stopping or self.version[11:12] != "2" or not device_ids:
+            return False
+        groups = {}
+        for device_id in device_ids:
+            match = re.fullmatch(r"bestin_(livinglight|light|smartlight|dimlight|dimlivinglight)_([0-9]+)_([0-9]+)", device_id)
+            if not match:
+                return False
+            feature, room, unit = match.groups()
+            feature = {"dimlight": "dimming_light", "dimlivinglight": "dimming_livinglight"}.get(feature, feature)
+            groups.setdefault((feature, int(room)), set()).add(unit)
+        async with self._status_lock:
+            if self._stopping:
+                return False
+            results = await asyncio.gather(*(self.fetch_feature_status(*key) for key in groups))
+            for units, states in zip(groups.values(), results):
+                if not states:
+                    return False
+                for unit in units:
+                    value = states.get(unit)
+                    if isinstance(value, dict):
+                        if type(value.get(ATTR_STATE)) is not bool:
+                            return False
+                    elif value not in ("on", "off"):
+                        return False
+            return True
+
     async def refresh_dashboard_status(self):
         if self.version[11:12] == "2" and self.features_list:
             await self._refresh_v2_status(dashboard=True)

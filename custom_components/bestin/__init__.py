@@ -453,6 +453,28 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         ]
         await asyncio.gather(*(gateway.refresh_dashboard_status() for gateway in gateways))
 
+    async def refresh_lights(call: ServiceCall):
+        from homeassistant.exceptions import HomeAssistantError
+        from .center import BestinCenterAPI
+
+        lights = call.data.get("lights")
+        if not isinstance(lights, list) or not lights or not all(
+            isinstance(item, str) and item.startswith("light.") for item in lights
+        ):
+            raise HomeAssistantError("Select BESTIN lights")
+        remaining = set(lights)
+        requests = []
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            hub = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+            if not isinstance(hub, BestinHub) or not isinstance(hub.api, BestinCenterAPI):
+                continue
+            matched = remaining.intersection(hub.entity_to_id)
+            if matched:
+                requests.append((hub.api, {hub.entity_to_id[item] for item in matched}))
+                remaining -= matched
+        if remaining or not all(await asyncio.gather(*(api.refresh_lights(ids) for api, ids in requests))):
+            raise HomeAssistantError("BESTIN could not verify all requested lights")
+
     async def room_off(call: ServiceCall):
         from homeassistant.exceptions import HomeAssistantError
         from .center import BestinCenterAPI
@@ -464,6 +486,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise HomeAssistantError("Select a valid BESTIN room number")
         await hub.api.turn_off_room_lights(call.data.get("feature"), int(room))
 
+    hass.services.async_register(DOMAIN, "refresh_lights", refresh_lights)
     hass.services.async_register(DOMAIN, "turn_off_room_lights", room_off)
     hass.services.async_register(DOMAIN, "refresh_dashboard_status", refresh_status)
     return True
