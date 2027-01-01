@@ -1,5 +1,10 @@
 # Changes
 
+## 1.7.1 — 2027-01-01 · fix/verified-light-refresh
+
+- Added bestin.refresh_lights for explicit Smart Home 2.0 reads. Pass a list of light entity IDs in lights. Groups are resolved through the loaded hub and each room is read once. Missing units, failed reads and unsupported devices fail the action.
+- All 18 offline suites passed, including mocked cloud requests. Live deployment and device mapping remain unverified.
+
 ## 1.7.0 — 2026-12-18
 
 - Set parent links at DeviceInfo construction and keep legacy compatibility.

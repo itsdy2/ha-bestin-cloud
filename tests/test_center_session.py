@@ -381,6 +381,23 @@ async def test_cloud_v2_regressions():
             status=200, raise_for_status=MagicMock(), json=AsyncMock(return_value=body))
         return ctx
 
+    direct = make_api()
+    direct.entry.data = api.entry.data
+    direct._last_status_request = float("inf")
+    direct.set_device = MagicMock()
+    direct.session.get = MagicMock(return_value=response({"result": "ok", "units": [
+        {"unit": "switch1", "state": "on"}, {"unit": "switch2", "state": "off"}]}))
+    ids = ["bestin_livinglight_1_1", "bestin_livinglight_1_2", "bestin_light_1_1"]
+    check("forced refresh bypasses recent dashboard poll", await direct.refresh_lights(ids), True)
+    check("one cloud GET per lighting group", sorted(
+        c.kwargs["url"].split("/features/")[1] for c in direct.session.get.call_args_list
+    ), ["light/1/apply", "livinglight/1/apply"])
+    direct.set_device.assert_any_call("livinglight", 1, "2", False)
+    check("missing switch fails", await direct.refresh_lights(["bestin_light_1_3"]), False)
+    direct.session.get.side_effect = TimeoutError()
+    check("cloud failure fails", await direct.refresh_lights(ids), False)
+    await direct.stop()
+
     api.session.put = MagicMock(return_value=response({"result":"ok"}))
     api.ventil_units[1] = "ventil-A"
     await api.enqueue_command("bestin_ventil_1", None, set_percentage="high")

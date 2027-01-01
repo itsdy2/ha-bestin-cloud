@@ -1,3 +1,13 @@
+refresh_lights:
+  name: Refresh lights
+  description: Read selected Smart Home 2.0 switches from the cloud and fail on missing responses.
+  fields:
+    lights:
+      required: true
+      selector:
+        entity:
+          domain: light
+          multiple: true
 refresh_dashboard_status:
   name: Refresh dashboard status
   description: Refreshes cloud lighting, heating, and ventilation when a recent request has not already refreshed them.
